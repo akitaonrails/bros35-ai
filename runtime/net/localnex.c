@@ -62,6 +62,7 @@ static bool nobody_on_nextendo(void) {
     return n <= 0;
 }
 void local_match_decide(void) {
+    if (g_settings.host_online) { g_decided = 1; return; }  // hosting: a local match for friends to join
     if (custom_server_active()) { g_decided = 0; return; }  // joining a self-hosted server, not local bots
     const char *e = getenv("LARECOMP_BOTS");
     bool v;
@@ -73,6 +74,7 @@ void local_match_decide(void) {
     g_decided = v;
 }
 bool local_match_active(void) {
+    if (g_settings.host_online) return true;   // hosting: run the local match for friends to join
     if (custom_server_active()) return false;  // joining a self-hosted server, not local bots
     if (g_decided < 0) {  // (before the game looks up its server: as it would be decided now, without asking Nextendo)
         const char *e = getenv("LARECOMP_BOTS");
@@ -170,10 +172,17 @@ static uint16_t start_listener(bool relay) {
     hsock ls = socket(AF_INET, SOCK_STREAM, 0);
     struct sockaddr_in a = {0};
     a.sin_family = AF_INET;
-    a.sin_addr.s_addr = htonl(0x7F000001);
+    // Hosting (docs/selfhost-server.md): bind to every interface on a fixed port so friends can reach it; otherwise
+    // this is the in-process bot server, on localhost with any free port.
+    bool host = g_settings.host_online;
+    a.sin_addr.s_addr = host ? htonl(INADDR_ANY) : htonl(0x7F000001);
+    if (host) a.sin_port = htons(relay ? HOST_RELAY_PORT : HOST_NEX_PORT);
+    int one = 1;
+    if (ls != BAD_SOCK) setsockopt(ls, SOL_SOCKET, SO_REUSEADDR, (const char *)&one, sizeof one);
     socklen_t al = sizeof a;
     if (ls == BAD_SOCK || bind(ls, (struct sockaddr *)&a, sizeof a) || listen(ls, 8) || getsockname(ls, (struct sockaddr *)&a, &al)) {
-        LOG("[bots] couldn't open a local port for the %s\n", relay ? "relay" : "game server");
+        LOG("[bots] couldn't open a %s port for the %s%s\n", host ? "host" : "local", relay ? "relay" : "game server",
+            host ? " (is another bros35 already hosting?)" : "");
         return 0;
     }
     ListenArg *la = malloc(sizeof *la);
@@ -187,7 +196,15 @@ static void listen_once(void) {
     net_host_init();
     g_nex_port = start_listener(false);
     g_relay_port = start_listener(true);
-    LOG("[bots] local game server on port %u, relay on port %u\n", g_nex_port, g_relay_port);
+    LOG("[bots] %s game server on port %u, relay on port %u\n", g_settings.host_online ? "host" : "local",
+        g_nex_port, g_relay_port);
+    if (g_settings.host_online && g_nex_port) {
+        uint32_t ip = net_local_ipv4();  // (runtime/net/tls.c)
+        char ipt[20] = "this PC's IP";
+        if (ip) { const uint8_t *b = (const uint8_t *)&ip; snprintf(ipt, sizeof ipt, "%u.%u.%u.%u", b[0], b[1], b[2], b[3]); }
+        LOG("[host] hosting a server: friends set Self-hosted server to %s:%u (open/forward ports %u and %u)\n",
+            ipt, g_nex_port, g_nex_port, g_relay_port);
+    }
 }
 
 bool local_map_connect(uint32_t ip_net, uint16_t port, uint32_t *real_ip, uint16_t *real_port) {

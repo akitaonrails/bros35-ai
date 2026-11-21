@@ -15,6 +15,12 @@ extern "C" {
 #define LOCAL_NEX_IP_TEXT "10.53.53.1"
 #define LOCAL_RELAY_IP_TEXT "10.53.53.2"
 
+// Hosting a server for friends (Settings.host_online, docs/selfhost-server.md): the game server and relay bind to all
+// interfaces on these fixed ports, so joiners know where to connect. A joiner's online_server names the host and the
+// NEX port; its relay is the next port (nextendo.c custom_server_map_connect follows the host's advertised 10.53.53.x).
+#define HOST_NEX_PORT 42400
+#define HOST_RELAY_PORT 42401
+
 // a bot match is what the game's online mode plays now (instead of Nextendo Network)
 bool local_match_active(void);
 // decides it for the online session starting now (the game looking up its game server)

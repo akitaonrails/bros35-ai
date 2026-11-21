@@ -790,9 +790,10 @@ static bool resolve_cached(const char *name, Resolved *c) {
 }
 
 // ---------------------------------------------------------------- a self-hosted server (docs/selfhost-server.md)
-#define CUSTOM_SERVER_DEFAULT_PORT 42400
+#define CUSTOM_SERVER_DEFAULT_PORT HOST_NEX_PORT  // a host binds HOST_NEX_PORT, so that is the joiner's default
 
-bool custom_server_active(void) { return g_settings.online_server[0] != 0; }
+// joining a self-hosted server: a server is configured and we are not ourselves hosting (host overrides join)
+bool custom_server_active(void) { return !g_settings.host_online && g_settings.online_server[0] != 0; }
 
 // host and port from Settings.online_server ("host" or "host:port"); port defaults to CUSTOM_SERVER_DEFAULT_PORT
 static void custom_server_parts(char *host, size_t hn, uint16_t *port) {
@@ -826,16 +827,21 @@ static uint32_t custom_server_ip(void) {
 
 bool custom_server_map_connect(uint32_t ip_net, uint16_t port, uint32_t *real_ip, uint16_t *real_port) {
     if (!custom_server_active()) return false;
-    uint32_t cip = custom_server_ip();
-    if (!cip || ip_net != cip) return false;  // only connections to the custom host
     char host[128];
     uint16_t hp;
     custom_server_parts(host, sizeof host, &hp);
-    *real_ip = cip;
-    // the initial game-server websocket goes to :443 - send it to the host's port; the relay and secure server use the
-    // ports the host advertised in its station URLs, so leave those alone (just mark the whole host plain, no TLS).
-    *real_port = ntohs(port) == 443 ? htons(hp) : port;
-    return true;
+    uint32_t cip = custom_server_ip();
+    // The host advertises its game server and relay as 10.53.53.1 / 10.53.53.2 in the station and relay URLs (the same
+    // addresses the in-process bot server uses). Send those to the configured host: the NEX / secure server on its
+    // port, the relay on the next one (localnex.h HOST_RELAY_PORT = HOST_NEX_PORT + 1). All plain (no TLS).
+    if (ip_net == LOCAL_NEX_IP && cip) { *real_ip = cip; *real_port = htons(hp); return true; }
+    if (ip_net == LOCAL_RELAY_IP && cip) { *real_ip = cip; *real_port = htons((uint16_t)(hp + 1)); return true; }
+    if (cip && ip_net == cip) {  // the initial game-server name resolved straight to the host (nextendo_redirect)
+        *real_ip = cip;
+        *real_port = ntohs(port) == 443 ? htons(hp) : port;  // :443 websocket -> the host's port
+        return true;
+    }
+    return false;
 }
 
 bool nextendo_redirect(const char *host, char *ip, size_t n) {

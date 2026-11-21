@@ -829,6 +829,12 @@ static void tab_gameplay(void) {
                 LOG("[settings] self-hosted server %s\n", g_settings.online_server[0] ? "set" : "cleared");
             }
         }
+        if (opt_toggle("Host a server", &g_settings.host_online, false,
+                       "Host a bros35 server on this PC for friends to join (bots fill the empty slots). Turn it on, "
+                       "then start a 35-Player Battle; friends put this PC's address (shown in bros35.log as "
+                       "\"hosting a server: ...\") in their Self-hosted server. For internet play, forward ports "
+                       "42400-42401 to this PC. Overrides Self-hosted server above."))
+            settings_save();
         static const char *const bot_names[] = {"Auto", "Always", "Never"};
         if (opt_choice("Bot matches", &g_settings.bot_matches, bot_names, 3, BOTS_AUTO,
                        "35-Player Battle against 34 bots, played on this PC (no internet needed).\n\nAuto: when you "
