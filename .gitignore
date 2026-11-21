@@ -1,0 +1,42 @@
+# your own game files and what's made from them (building from source puts them here)
+input/
+extracted/
+/extracted
+generated/
+generated-*/
+/rando/
+# Nintendo fonts (users import their own; only the README ships)
+/fonts/*
+!/fonts/README.md
+# build output, caches, saves and settings
+build/
+/cache/
+save/
+/bros35.ini
+/larecomp.ini
+# the Nextendo Network sign-in (runtime/net/nextendo.c) and its certificate authority
+/nextendo.dat
+/nextendo_ca.pem
+# the player's own runs from bot matches, replayed by the bots (runtime/net/bots.c)
+/ghosts/
+# tools and Python environments (machine-specific)
+tools/venv/
+venv/
+__pycache__/
+.DS_Store
+
+# MPR Recomp: game files, keys and everything derived from them
+/private/
+.venv/
+
+# Android: Gradle caches, the SDK path file (tools/android/apk.sh), Android Studio's project files
+android/.gradle/
+android/local.properties
+android/.idea/
+android/.kotlin/
+*.iml
+tools/android/bros35.log
+tools/android/logcat.txt
+
+# the game packages this was set up from
+*.nsp

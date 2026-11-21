@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=bros35
+Comment=Metroid Prime Remastered, recompiled (bring your own game files)
+Exec=bros35
+Icon=bros35
+Categories=Game;
+Terminal=false
