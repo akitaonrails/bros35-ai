@@ -62,6 +62,7 @@ static bool nobody_on_nextendo(void) {
     return n <= 0;
 }
 void local_match_decide(void) {
+    if (custom_server_active()) { g_decided = 0; return; }  // joining a self-hosted server, not local bots
     const char *e = getenv("LARECOMP_BOTS");
     bool v;
     if (e && *e) v = *e != '0';
@@ -72,6 +73,7 @@ void local_match_decide(void) {
     g_decided = v;
 }
 bool local_match_active(void) {
+    if (custom_server_active()) return false;  // joining a self-hosted server, not local bots
     if (g_decided < 0) {  // (before the game looks up its server: as it would be decided now, without asking Nextendo)
         const char *e = getenv("LARECOMP_BOTS");
         if (e && *e) return *e != '0';

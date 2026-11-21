@@ -70,7 +70,7 @@ static void manager(Service *s, IpcReq *req, IpcResp *resp) {
     if (req->cmd < 256 && !seen[req->cmd]++) LOG("[acc] network account: cmd %u\n", req->cmd);
     switch (req->cmd) {
     case 0:  // CheckAvailability
-        if (!nextendo_signed_in() && !local_match_active()) { resp->result = ACC_RESULT(280); LOG("[acc] online: not signed in to Nextendo\n"); }
+        if (!nextendo_signed_in() && !local_match_active() && !custom_server_active()) { resp->result = ACC_RESULT(280); LOG("[acc] online: not signed in to Nextendo\n"); }
         break;
     case 1: OUT(uint64_t, 0) = nextendo_account_id(); resp_size(resp, 8); break;  // GetAccountId
     case 2: case 170:  // EnsureIdTokenCacheAsync, LoadNetworkServiceLicenseKindAsync
@@ -80,7 +80,7 @@ static void manager(Service *s, IpcReq *req, IpcResp *resp) {
         IpcBuf *b = out_buf(req, 0);
         static char tok[4096];
         bool ok = nextendo_id_token(tok, sizeof tok);
-        if (!ok && local_match_active()) ok = true, snprintf(tok, sizeof tok, "bros35-local-match");  // (the local server takes any)
+        if (!ok && (local_match_active() || custom_server_active())) ok = true, snprintf(tok, sizeof tok, "bros35-local-match");  // (the local / self-hosted server takes any)
         size_t n = ok ? strlen(tok) : 0;
         if (b && b->size) {
             memset((void *)(uintptr_t)b->addr, 0, b->size);

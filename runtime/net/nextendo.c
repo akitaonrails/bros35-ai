@@ -789,8 +789,63 @@ static bool resolve_cached(const char *name, Resolved *c) {
     return c->ip[0] != 0;
 }
 
+// ---------------------------------------------------------------- a self-hosted server (docs/selfhost-server.md)
+#define CUSTOM_SERVER_DEFAULT_PORT 42400
+
+bool custom_server_active(void) { return g_settings.online_server[0] != 0; }
+
+// host and port from Settings.online_server ("host" or "host:port"); port defaults to CUSTOM_SERVER_DEFAULT_PORT
+static void custom_server_parts(char *host, size_t hn, uint16_t *port) {
+    snprintf(host, hn, "%s", g_settings.online_server);
+    *port = CUSTOM_SERVER_DEFAULT_PORT;
+    char *colon = strrchr(host, ':');
+    if (colon) {
+        *colon = 0;
+        int p = atoi(colon + 1);
+        if (p > 0 && p < 65536) *port = (uint16_t)p;
+    }
+}
+
+// the custom server's IPv4 (network order), resolved and cached; 0 if it can't be looked up
+static uint32_t custom_server_ip(void) {
+    static pthread_mutex_t lk = PTHREAD_MUTEX_INITIALIZER;
+    static Resolved c;
+    static char last[128];
+    char host[128];
+    uint16_t port;
+    custom_server_parts(host, sizeof host, &port);
+    struct in_addr lit;
+    uint32_t ip = 0;
+    pthread_mutex_lock(&lk);
+    if (strcmp(last, host)) { c.ip[0] = 0, c.expires = 0; snprintf(last, sizeof last, "%s", host); }
+    if (inet_pton(AF_INET, host, &lit) == 1) ip = lit.s_addr;
+    else if (resolve_cached(host, &c) && inet_pton(AF_INET, c.ip, &lit) == 1) ip = lit.s_addr;
+    pthread_mutex_unlock(&lk);
+    return ip;
+}
+
+bool custom_server_map_connect(uint32_t ip_net, uint16_t port, uint32_t *real_ip, uint16_t *real_port) {
+    if (!custom_server_active()) return false;
+    uint32_t cip = custom_server_ip();
+    if (!cip || ip_net != cip) return false;  // only connections to the custom host
+    char host[128];
+    uint16_t hp;
+    custom_server_parts(host, sizeof host, &hp);
+    *real_ip = cip;
+    // the initial game-server websocket goes to :443 - send it to the host's port; the relay and secure server use the
+    // ports the host advertised in its station URLs, so leave those alone (just mark the whole host plain, no TLS).
+    *real_port = ntohs(port) == 443 ? htons(hp) : port;
+    return true;
+}
+
 bool nextendo_redirect(const char *host, char *ip, size_t n) {
     if (!nextendo_is_online_name(host)) return false;
+    if (custom_server_active()) {  // a self-hosted server: the game's online names all go to it
+        uint32_t cip = custom_server_ip();
+        if (cip) inet_ntop(AF_INET, &cip, ip, (socklen_t)n);
+        else snprintf(ip, n, "0.0.0.0");
+        return true;
+    }
     if (!strncmp(host, "g21f12900-", 10)) local_match_decide();  // (the game server: a new online session)
     if (local_match_active()) {  // (a bot match: the local game server)
         snprintf(ip, n, "%s", LOCAL_NEX_IP_TEXT);

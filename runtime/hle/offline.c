@@ -22,7 +22,7 @@ HLE_FUNC("_ZN2nn3ngc15ProfanityFilter8FinalizeEv", ngc_finalize) { c->x[0] = 0; 
 // which on a console shows the system's connection error, returns the "not available" result for the game to handle;
 // a notice says where to sign in.
 #define NIFM_RESULT_NOT_AVAILABLE (110u | (3400u << 9))  // (nifm module 110: 2110-3400, "not connected")
-static bool net_online(void) { return local_match_active() || (tls_available() && nextendo_signed_in()); }
+static bool net_online(void) { return local_match_active() || custom_server_active() || (tls_available() && nextendo_signed_in()); }
 HLE_FUNC("_ZN2nn4nifm10InitializeEv", nifm_initialize) {
     if (net_online()) LOG("[net] network: online through Nextendo Network\n");
     else LOG("[offline] nifm: no network for the game (not signed in to Nextendo Network)\n");

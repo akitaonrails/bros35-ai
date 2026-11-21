@@ -155,6 +155,8 @@ typedef struct {
                                // request to its account API names it (runtime/net/nextendo.c)
     int bot_matches;  // 35-Player Battle against 34 bots (runtime/net/localnex.c): BOTS_AUTO (when signed out, or
                       // nobody else is playing on Nextendo), BOTS_ALWAYS, BOTS_NEVER
+    char online_server[128];  // host[:port] of a self-hosted server to join instead of Nextendo (docs/selfhost-server.md):
+                              // online without a Nextendo account. Empty: use Nextendo Network / bot matches as usual
     char player_name[40];  // the profile's nickname the game shows (runtime/services/acc.c): up to PLAYER_NAME_MAX
                            // characters, UTF-8; "Player" by default
     bool discord;        // the Discord app on this computer shows the game on the player's profile: the world, the item

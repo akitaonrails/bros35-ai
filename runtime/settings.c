@@ -326,6 +326,11 @@ void settings_load(void) {
             for (char *p = g_settings.nextendo_app_id; *p; p++)  // (one token: no spaces or control characters)
                 if ((unsigned char)*p <= ' ') { *p = 0; break; }
         }
+        else if (!strcmp(key, "online_server")) {
+            snprintf(g_settings.online_server, sizeof g_settings.online_server, "%s", val);
+            for (char *p = g_settings.online_server; *p; p++)  // (one token: no spaces or control characters)
+                if ((unsigned char)*p <= ' ') { *p = 0; break; }
+        }
         else if (!strcmp(key, "player_name")) {
             snprintf(g_settings.player_name, sizeof g_settings.player_name, "%s", val);
             settings_fix_player_name(g_settings.player_name, sizeof g_settings.player_name);
@@ -452,6 +457,7 @@ static void write_settings(void *o) {
     put(o, "player_name = %s\n", g_settings.player_name);
     put(o, "nextendo_app_id = %s\n", g_settings.nextendo_app_id);
     put(o, "bot_matches = %s\n", g_settings.bot_matches == BOTS_ALWAYS ? "always" : g_settings.bot_matches == BOTS_NEVER ? "never" : "auto");
+    put(o, "online_server = %s\n", g_settings.online_server);
     bind_settings_save(put, o);
 }
 

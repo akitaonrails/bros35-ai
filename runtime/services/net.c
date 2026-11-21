@@ -678,11 +678,19 @@ static void bsd(Service *s, IpcReq *req, IpcResp *resp) {
         pthread_mutex_lock(&g_fd_lock);
         snprintf(f->host, sizeof f->host, "%s", name);
         pthread_mutex_unlock(&g_fd_lock);
-        {   // (a bot match's servers: inside bros35, on this PC)
+        {   // a bot match's servers (inside bros35, on this PC), or a self-hosted server the player is joining: both
+            // are reached plain (no TLS). local_map_connect remaps the 10.53.53.x bot server to a localhost port;
+            // custom_server_map_connect remaps the initial game-server connection to the host's port.
             uint32_t rip;
             uint16_t rport;
             if (local_map_connect(a.sin_addr.s_addr, a.sin_port, &rip, &rport)) {
                 if (!name[0]) snprintf(name, sizeof name, "%s", a.sin_addr.s_addr == LOCAL_NEX_IP ? "local game server" : "local relay");
+                a.sin_addr.s_addr = rip, a.sin_port = rport;
+                pthread_mutex_lock(&g_fd_lock);
+                f->plain = true;
+                pthread_mutex_unlock(&g_fd_lock);
+            } else if (custom_server_map_connect(a.sin_addr.s_addr, a.sin_port, &rip, &rport)) {
+                if (!name[0]) snprintf(name, sizeof name, "self-hosted server");
                 a.sin_addr.s_addr = rip, a.sin_port = rport;
                 pthread_mutex_lock(&g_fd_lock);
                 f->plain = true;

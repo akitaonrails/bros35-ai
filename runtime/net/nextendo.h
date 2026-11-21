@@ -34,6 +34,13 @@ void nextendo_sign_out(void);
 uint64_t nextendo_account_id(void);
 bool nextendo_id_token(char *out, size_t n);
 
+// A self-hosted server the player chose to join (Settings.online_server, docs/selfhost-server.md): the game plays on
+// it instead of Nextendo Network, online without a Nextendo account (the server accepts any login). true when set.
+bool custom_server_active(void);
+// A connection the game makes to ip_net:port (network order) that belongs to the custom server: true and the real
+// address to connect to (the host's port for the initial game-server connection), plain (no TLS, as the server serves).
+bool custom_server_map_connect(uint32_t ip_net, uint16_t port, uint32_t *real_ip, uint16_t *real_port);
+
 // The address a host name the game looks up really goes to: Nintendo's online names go to Nextendo's servers.
 // true and ip (dotted IPv4) for such a name; false for any other name (looked up as usual).
 bool nextendo_redirect(const char *host, char *ip, size_t n);

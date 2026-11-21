@@ -813,6 +813,22 @@ static void tab_gameplay(void) {
                 memset(password, 0, sizeof password);
             }
         }
+        {   // a self-hosted server to join instead of Nextendo (docs/selfhost-server.md)
+            static char srv[sizeof g_settings.online_server];
+            if (!opt_text_editing("Self-hosted server")) snprintf(srv, sizeof srv, "%s", g_settings.online_server);
+            if (opt_text("Self-hosted server", srv, sizeof srv, "host or host:port (blank: Nextendo)",
+                         "Join a friend's self-hosted bros35 server instead of Nextendo Network - no Nextendo account "
+                         "needed (the server accepts any login). Enter its address as host or host:port. Blank: use "
+                         "Nextendo Network or bot matches as usual.")) {
+                char *p = srv;
+                while (*p == ' ') p++;
+                snprintf(g_settings.online_server, sizeof g_settings.online_server, "%s", p);
+                for (char *q = g_settings.online_server; *q; q++)
+                    if ((unsigned char)*q <= ' ') { *q = 0; break; }
+                settings_save();
+                LOG("[settings] self-hosted server %s\n", g_settings.online_server[0] ? "set" : "cleared");
+            }
+        }
         static const char *const bot_names[] = {"Auto", "Always", "Never"};
         if (opt_choice("Bot matches", &g_settings.bot_matches, bot_names, 3, BOTS_AUTO,
                        "35-Player Battle against 34 bots, played on this PC (no internet needed).\n\nAuto: when you "
