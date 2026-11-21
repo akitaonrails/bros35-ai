@@ -796,24 +796,19 @@ static void tab_gameplay(void) {
                 LOG("[settings] Nextendo app ID %s\n", g_settings.nextendo_app_id[0] ? "set" : "cleared");
             }
         }
-        bool have_id = g_settings.nextendo_app_id[0] != 0;
         if (st == NX_SIGNED_IN) {
             char v[100];
             snprintf(v, sizeof v, "%s", user);
             opt_action("Nextendo account", v, about.c_str(), true);
             if (opt_action("Sign out", "", "Forget the sign-in: online modes need you to sign in again.")) nextendo_sign_out();
         } else {
-            std::string browser =
-                "Sign in on nextendo.network in your browser: bros35 opens it, you sign in there, and the browser "
-                "hands bros35 the sign-in. bros35 never sees your password." + (msg[0] ? std::string("\n\n") + msg : "");
-            if (st == NX_SIGNING_IN || !have_id || !tls_available()) opt_disable_next();
-            if (opt_action("Sign in with your browser", st == NX_SIGNING_IN ? msg : !have_id ? "needs the App ID" : msg,
-                           browser.c_str()))
-                nextendo_sign_in_browser_async();
+            // Email sign-in only. The browser sign-in ("Sign in with Nextendo") can't finish on the Steam Deck in
+            // Game Mode - there's no browser to catch the http://127.0.0.1 redirect - and while it waited (up to five
+            // minutes) the sign-in sat in NX_SIGNING_IN, which disabled this button, so you couldn't sign in at all.
             opt_text("Email", email, sizeof email, "your Nextendo account's email", about.c_str());
             opt_text("Password", password, sizeof password, "", about.c_str(), ImGuiInputTextFlags_Password);
             if (st == NX_SIGNING_IN || !email[0] || !password[0] || !tls_available()) opt_disable_next();
-            if (opt_action("Sign in with email", "", about.c_str())) {
+            if (opt_action("Sign in with email", st == NX_SIGNING_IN ? msg : "", about.c_str())) {
                 nextendo_sign_in_async(email, password);
                 memset(password, 0, sizeof password);
             }
