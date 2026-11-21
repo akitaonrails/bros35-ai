@@ -73,8 +73,11 @@ A dedicated no-player headless server is a possible *later* architecture (needs 
   to a self-hosted server with a local identity (no Nextendo account). Verified: with it set, the game resolves the
   game-server name to the configured address, connects to the host's port **plain** (no TLS), and begins the NEX
   WebSocket+PRUDP login there instead of Nextendo. The host side isn't built yet, so the login doesn't complete.
-- **P2 — Host on the network.** Build piece **B**. The host binds `0.0.0.0` and a joiner on the **LAN** connects and
-  plays *the host's* bot match as a spectator/second node (even before full relay). Needs a second device.
+- **P2 — Host on the network. DONE.** Piece **B**. `host_online = 1` binds the game server + relay to all interfaces
+  on fixed ports (42400 / 42401) and runs the host's match for joiners; the host's address is logged for friends. A
+  joiner follows the host's advertised `10.53.53.x` station URLs to the host's ports. Verified: a separate client
+  reaches the host on its LAN IP and completes the WebSocket + PRUDP SYN/CONNECT handshake with the real NEX server.
+  Not yet: a joiner is merged into the host's lobby as a real player (that's P3).
 - **P3 — Two real players + bots.** Build piece **C** (identity + lobby join + relay forwarding). First real
   multiplayer: host + one friend + 33 bots. Needs a second player to test.
 - **P4 — Internet + more players.** Harden piece **D**, multiple joiners, reconnect handling, a friendly host UI.
