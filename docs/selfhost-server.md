@@ -69,9 +69,10 @@ A dedicated no-player headless server is a possible *later* architecture (needs 
 
 ## Phases (each independently testable)
 
-- **P1 — Joiner routing (client).** Build piece **A**. Testable alone: point a client at the *existing* in-process
-  bot server exposed on a localhost port and confirm it connects, logs in, and plays a bot match **through a socket**
-  rather than the in-process shortcut. No second machine needed.
+- **P1 — Joiner routing (client). DONE.** Piece **A**. `online_server = host[:port]` routes the game's online play
+  to a self-hosted server with a local identity (no Nextendo account). Verified: with it set, the game resolves the
+  game-server name to the configured address, connects to the host's port **plain** (no TLS), and begins the NEX
+  WebSocket+PRUDP login there instead of Nextendo. The host side isn't built yet, so the login doesn't complete.
 - **P2 — Host on the network.** Build piece **B**. The host binds `0.0.0.0` and a joiner on the **LAN** connects and
   plays *the host's* bot match as a spectator/second node (even before full relay). Needs a second device.
 - **P3 — Two real players + bots.** Build piece **C** (identity + lobby join + relay forwarding). First real
