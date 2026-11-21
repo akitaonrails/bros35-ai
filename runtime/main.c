@@ -207,7 +207,11 @@ int main(int argc, char **argv) {
 #endif
     }
 #ifndef _WIN32
-    if (prime_headless) signal(SIGPIPE, SIG_IGN);
+    // A write to a socket or pipe whose other end has closed fails with EPIPE (as on Windows) rather than ending the
+    // process: online, OpenSSL writes to the game's sockets without MSG_NOSIGNAL, and a server that closes its end
+    // first (Nextendo's did, right as online play started) would otherwise kill the game. Children get SIGPIPE's
+    // default back (runtime/platform/posix.c plat_spawn).
+    signal(SIGPIPE, SIG_IGN);
 #endif
     plat_init();
 #ifdef _WIN32

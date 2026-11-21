@@ -112,8 +112,12 @@ PlatProc plat_spawn(const char *const argv[], const char *log_path, bool append_
     posix_spawn_file_actions_adddup2(&fa, 1, 2);
     posix_spawnattr_t at;  // (its own process group: plat_proc_kill ends what it starts, e.g. a compiler's own child)
     posix_spawnattr_init(&at);
-    posix_spawnattr_setflags(&at, POSIX_SPAWN_SETPGROUP);
+    posix_spawnattr_setflags(&at, POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_SETSIGDEF);
     posix_spawnattr_setpgroup(&at, 0);
+    sigset_t def;  // (SIGPIPE back to its default: this process ignores it, runtime/main.c)
+    sigemptyset(&def);
+    sigaddset(&def, SIGPIPE);
+    posix_spawnattr_setsigdefault(&at, &def);
     pid_t pid;
     int rc = posix_spawn(&pid, argv[0], &fa, &at, (char *const *)argv, environ);
     posix_spawnattr_destroy(&at);
