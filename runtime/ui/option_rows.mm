@@ -16,7 +16,7 @@ static float g_scale = 1;
 static std::string g_desc_hover, g_desc_focus, g_desc_shown;  // this frame's hovered / selected row, and the last shown
 static std::string g_desc_first;  // the page's first row (shown until a row is selected or hovered)
 
-static const ImU32 kAccent = theme::u32(theme::mp_bright);  // (a selected choice: theme.h's pause-screen orange)
+static const ImU32 kAccent = theme::u32(theme::mp_bright);  // (a selected choice: theme.h's light gold)
 static bool g_next_disabled;
 static float g_row_reserve;  // (the next row leaves this much room at its right: a button beside it)
 void opt_disable_next(void) { g_next_disabled = true; }
@@ -96,21 +96,21 @@ static int row(const char *label, const std::string &value, bool changed, const 
     if (hov) g_desc_hover = desc ? desc : "";
     if (g_desc_first.empty() && desc) g_desc_first = desc;
 
-    // (as the game's pause screen buttons: a cut-corner box, dim orange-brown; selected, lit with a glowing outline)
+    // (a rounded box in brick red, gold-rimmed; selected, lit with a glowing outline)
     ImDrawList *dl = ImGui::GetWindowDrawList();
-    float pad = 16 * g_scale, fs = ImGui::GetFontSize(), cut = h * 0.26f;
+    float pad = 16 * g_scale, fs = ImGui::GetFontSize(), rad = h * 0.26f;
     ImVec2 q(p.x + w, p.y + h);
     bool lit = hov || foc;
     ImVec4 fill = lit && !off ? theme::mp_fill_hot : theme::mp_fill;
     if (off) fill.w *= 0.55f;
-    theme::chamfer_fill(dl, p, q, cut, theme::u32(fill));
-    if (lit) theme::chamfer_glow(dl, p, q, cut, off ? theme::mp_line : theme::mp_bright, 2.0f * g_scale, g_scale, off ? 0.5f : 1);
-    else theme::chamfer_line(dl, p, q, cut, theme::u32(theme::mp_line, off ? 0.25f : 0.55f), 1.2f * g_scale);
+    theme::box_fill(dl, p, q, rad, theme::u32(fill));
+    if (lit) theme::box_glow(dl, p, q, rad, off ? theme::mp_line : theme::mp_bright, 2.0f * g_scale, g_scale, off ? 0.5f : 1);
+    else theme::box_line(dl, p, q, rad, theme::u32(theme::mp_line, off ? 0.25f : 0.55f), 1.2f * g_scale);
     std::string t = label;
     if (upper)
         for (char &c : t) c = (char)toupper((unsigned char)c);
     float ty = p.y + (h - fs) * 0.5f;
-    ImU32 label_col = off ? IM_COL32(135, 110, 90, 255) : theme::u32(theme::mp_text);  // (greyed out: clearly dim)
+    ImU32 label_col = off ? IM_COL32(110, 116, 140, 255) : theme::u32(theme::mp_text);  // (grayed out: clearly dim)
     dl->AddText(ImVec2(p.x + pad, ty), label_col, t.c_str());
     float right = p.x + w - pad;  // (the value's right edge)
     if (check >= 0) {  // a check box at the right end; the value (a number, say) before it
@@ -121,7 +121,7 @@ static int row(const char *label, const std::string &value, bool changed, const 
     if (arrows && !value.empty()) {  // ◀ value ▶, drawn (the fonts have no arrow glyphs); a click on one steps
         float aw = fs * 0.42f, gap = fs * 0.55f, cy = ty + fs * 0.52f;
         float rx = right - aw, lx = rx - gap - ImGui::CalcTextSize(value.c_str()).x - gap - aw;
-        ImU32 ac = off ? IM_COL32(135, 110, 90, 255) : lit ? theme::u32(theme::mp_bright) : theme::u32(theme::mp_line);
+        ImU32 ac = off ? IM_COL32(110, 116, 140, 255) : lit ? theme::u32(theme::mp_bright) : theme::u32(theme::mp_line);
         dl->AddTriangleFilled(ImVec2(lx, cy), ImVec2(lx + aw, cy - aw * 0.75f), ImVec2(lx + aw, cy + aw * 0.75f), ac);
         dl->AddTriangleFilled(ImVec2(rx + aw, cy), ImVec2(rx, cy - aw * 0.75f), ImVec2(rx, cy + aw * 0.75f), ac);
         if (clicked && !off) {
@@ -133,8 +133,8 @@ static int row(const char *label, const std::string &value, bool changed, const 
     }
     if (!value.empty()) {
         float vw = ImGui::CalcTextSize(value.c_str()).x, vx = right - vw;
-        dl->AddText(ImVec2(vx, ty), off ? IM_COL32(135, 110, 90, 255) : changed ? IM_COL32(255, 255, 255, 255)
-                                                                                : IM_COL32(236, 214, 184, 255), value.c_str());
+        dl->AddText(ImVec2(vx, ty), off ? IM_COL32(110, 116, 140, 255) : changed ? IM_COL32(255, 255, 255, 255)
+                                                                                : IM_COL32(214, 222, 246, 255), value.c_str());
     }
     ImGui::PopID();
     return step;
@@ -196,7 +196,7 @@ bool opt_radio(const char *label, bool selected, const char *desc) {
     ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
     float r = ImGui::GetFontSize() * 0.32f, cx = b.x - 16 * g_scale - r, cy = (a.y + b.y) * 0.5f;
     ImDrawList *dl = ImGui::GetWindowDrawList();
-    ImU32 col = off ? IM_COL32(135, 110, 90, 255) : selected ? kAccent : theme::u32(theme::mp_line);
+    ImU32 col = off ? IM_COL32(110, 116, 140, 255) : selected ? kAccent : theme::u32(theme::mp_line);
     dl->AddCircle(ImVec2(cx, cy), r, col, 0, 2.0f);
     if (selected) dl->AddCircleFilled(ImVec2(cx, cy), r * 0.55f, col);
     return chosen && !selected;
@@ -219,10 +219,10 @@ static bool eye_button(bool shown, const char *desc) {
     ImDrawList *dl = ImGui::GetWindowDrawList();
     ImVec2 q(p.x + h, p.y + h);
     bool lit = hov || foc;
-    float cut = h * 0.26f;
-    theme::chamfer_fill(dl, p, q, cut, theme::u32(lit ? theme::mp_fill_hot : theme::mp_fill));
-    if (lit) theme::chamfer_glow(dl, p, q, cut, theme::mp_bright, 2.0f * g_scale, g_scale, 1);
-    else theme::chamfer_line(dl, p, q, cut, theme::u32(theme::mp_line, 0.55f), 1.2f * g_scale);
+    float rad = h * 0.26f;
+    theme::box_fill(dl, p, q, rad, theme::u32(lit ? theme::mp_fill_hot : theme::mp_fill));
+    if (lit) theme::box_glow(dl, p, q, rad, theme::mp_bright, 2.0f * g_scale, g_scale, 1);
+    else theme::box_line(dl, p, q, rad, theme::u32(theme::mp_line, 0.55f), 1.2f * g_scale);
     ImU32 col = theme::u32(lit ? theme::mp_bright : theme::mp_text);
     float cx = p.x + h * 0.5f, cy = p.y + h * 0.5f, ew = h * 0.30f, eh = h * 0.17f, t = 2.0f * g_scale;
     // the eye: two curves from corner to corner, and the pupil
@@ -280,15 +280,15 @@ void opt_end(void) {
     ImGui::SameLine(0, 0);
     ImVec2 p = ImGui::GetCursorScreenPos(), avail = ImGui::GetContentRegionAvail();
     float gap = 24 * g_scale;
-    {   // the description in a pause-screen panel: a cut-corner frame with the dot grid behind
+    {   // the description in a panel: a rounded gold frame with the dot grid behind
         ImDrawList *dl = ImGui::GetWindowDrawList();
         ImVec2 a(p.x + gap, p.y + 2 * g_scale), b(p.x + avail.x - 2 * g_scale, p.y + avail.y - 2 * g_scale);
-        float cut = 22 * g_scale;
-        theme::chamfer_fill(dl, a, b, cut, IM_COL32(0, 0, 0, 90));
+        float rad = 22 * g_scale;
+        theme::box_fill(dl, a, b, rad, IM_COL32(0, 0, 0, 90));
         theme::dot_grid(dl, a, b, 22 * g_scale, theme::u32(theme::mp_line, 0.10f));
-        theme::chamfer_line(dl, a, b, cut, theme::u32(theme::mp_line, 0.70f), 1.5f * g_scale);
+        theme::box_line(dl, a, b, rad, theme::u32(theme::mp_line, 0.70f), 1.5f * g_scale);
         float in = 6 * g_scale;  // (a second, fainter line inside, as the game's frames)
-        theme::chamfer_line(dl, ImVec2(a.x + in, a.y + in), ImVec2(b.x - in, b.y - in), cut - in * 0.4f,
+        theme::box_line(dl, ImVec2(a.x + in, a.y + in), ImVec2(b.x - in, b.y - in), rad - in * 0.6f,
                             theme::u32(theme::mp_line, 0.22f), 1.0f);
     }
     ImGui::SetCursorScreenPos(ImVec2(p.x + gap, p.y));

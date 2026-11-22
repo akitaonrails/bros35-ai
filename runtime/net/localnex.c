@@ -12,6 +12,7 @@
 #include "../paths.h"
 #include "../rt.h"
 #include "../settings.h"
+#include "../hle/enemies.h"
 #include "nextendo.h"
 #include "tls.h"
 
@@ -25,6 +26,24 @@
 // online session): Always / Never as set; Auto: bots when not signed in to Nextendo, or when nobody is playing Super
 // Mario Bros. 35 on Nextendo's server right then. (test: LARECOMP_BOTS=1 / 0)
 static int g_decided = -1;
+// A battle against other players (a bros35 server, Nextendo Network): set as the game looks up its server, cleared
+// as a Course Practice course starts (runtime/hle/practice.c). The Enemies setting stays out of those battles:
+// the players' games replay each other's courses and must all have the courses' own enemies (hle/enemies.c).
+bool g_match_online;
+// The bot matches' recorded runs: <data root>/ghosts for normal enemies, ghosts/<mode> for each Enemies setting
+// (a run replays right only on courses with the same enemies). g_ghost_base: as start_once set it ("": none).
+static char g_ghost_base[600];
+static void ghost_dir_for_enemies(void) {
+    if (!g_ghost_base[0]) return;
+    int m = g_settings.enemies;
+    char dir[sizeof g_cfg.ghost_dir];
+    if (m == ENEMIES_NORMAL) snprintf(dir, sizeof dir, "%s", g_ghost_base);
+    else snprintf(dir, sizeof dir, "%s/%s", g_ghost_base, enemy_mode_key(m));
+    if (strcmp(dir, g_cfg.ghost_dir)) {
+        snprintf(g_cfg.ghost_dir, sizeof g_cfg.ghost_dir, "%s", dir);
+        LOG("[bots] recorded runs for %s enemies: %s\n", enemy_mode_label(m), dir);
+    }
+}
 static bool nobody_on_nextendo(void) {
     HttpResp r;
     char err[200];
@@ -40,7 +59,7 @@ static bool nobody_on_nextendo(void) {
     return n <= 0;
 }
 void local_match_decide(void) {
-    if (custom_server_active()) { g_decided = 0; return; }  // playing on a bros35 server, not local bots
+    if (custom_server_active()) { g_decided = 0, g_match_online = true; return; }  // a bros35 server, not local bots
     const char *e = getenv("LARECOMP_BOTS");
     bool v;
     if (e && *e) v = *e != '0';
@@ -49,6 +68,8 @@ void local_match_decide(void) {
     else v = !nextendo_signed_in() || nobody_on_nextendo();
     if (v != (g_decided == 1)) LOG("[bots] this online session: %s\n", v ? "a bot match (local)" : "Nextendo Network");
     g_decided = v;
+    g_match_online = !v;
+    if (v) ghost_dir_for_enemies();
 }
 bool local_match_active(void) {
     if (custom_server_active()) return false;  // playing on a bros35 server, not local bots
@@ -104,6 +125,8 @@ static void start_once(void) {
         snprintf(c->ghost_dir, sizeof c->ghost_dir, "%s", gd);
         if (scripted) c->ghost_percent = 100;
     } else if (ghosts && !scripted) snprintf(c->ghost_dir, sizeof c->ghost_dir, "%s/ghosts", rt_data_root());
+    snprintf(g_ghost_base, sizeof g_ghost_base, "%s", c->ghost_dir);
+    ghost_dir_for_enemies();
     g_started = srv_start();
 }
 

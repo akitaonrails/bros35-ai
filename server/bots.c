@@ -284,7 +284,11 @@ static void *play_thread(void *arg) {
             pthread_mutex_unlock(&m->lk);
             break;
         }
-        if (!players && were_in) next_ko = now + (uint64_t)pace(m, 0);  // (the faster pace starts now)
+        // (every player out: faster - unless one of them is watching a bot: then half a match's own pace)
+        bool watched = false;
+        for (int k = 0; k < m->n; k++) watched |= !m->h[k].left && m->h[k].watching >= 0;
+#define PACE() (uint64_t)(players ? pace(m, players) : watched ? pace(m, 1) / 2 : pace(m, 0))
+        if (!players && were_in) next_ko = now + PACE();  // (the faster pace starts now)
         were_in = players > 0;
         // the knockouts the players' enemies caused
         for (int b = 0; b < 35 && m->bots_left > keep; b++)
@@ -308,7 +312,7 @@ static void *play_thread(void *arg) {
                         if (!m->is_human[i] && m->alive[i] && m->target[i] == pick) { killer = i; break; }
                 bots_knocked_out(m, pick, killer, now, false);
             }
-            next_ko = now + (uint64_t)pace(m, players);
+            next_ko = now + PACE();
         }
         // targets and enemies
         for (int b = 0; b < 35; b++) {

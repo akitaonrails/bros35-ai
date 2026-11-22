@@ -17,20 +17,15 @@ int g_start_screen;  // runtime/ui/launcher.mm: the start screen is up - before 
 // Current area, for the logs ("-": not known)
 const char *game_level_name(void) { return "-"; }
 
-// Frame rate (Video tab "Frame rate", LARECOMP_FPS): the frames presented per second and the game's simulation rate.
-// The game steps a fixed 1/60 s per simulation tick (CGameArchitectureSupport::Update; rt_frame_step below says how
-// much time a frame adds); at 90 or 120 every place that builds that 1/60 builds 1/90 or 1/120 instead
-// (tools/patches.py STEP_SITES), so the game runs at the same speed with 1.5 or 2 times the steps (90: for 90 Hz
-// screens - a Steam Deck OLED's - and 180 Hz ones). 30: a frame every 1/30 s, two ticks each
-// (slower machines: a steady 30 at full speed). (No uncapped rate since 2026-10-27, at the user's request: the game
-// runs a tick every frame however short the frame was, so one needed a tick of each frame's own time.)
+// Frame rate: the frames presented per second, which is also how often the game steps (game_pace_present below).
+// (PrimeRecomp's 30 / 90 / 120 changed Metroid Prime's 1/60 s step to match; those patches don't apply here.)
+// Super Mario Bros. 35 runs one fixed step per frame, and its online play needs 60 of them a second (other players'
+// tiles are replays of their input, frame for frame): presenting 90 or 120 frames a second ran the whole game 1.5 or
+// 2 times too fast, 30 at half speed (measured 2026-11-22: a scripted boot reached Course Practice in 20 s at 120 vs
+// 36 s at 60). So it's 60 here, whatever the settings say, until frames in between can be drawn (interpolated) without
+// stepping the game; the Video tab offers no other rate meanwhile.
 int game_frame_rate(void) {
-    static int env = -2;
-    if (env == -2) {
-        int e = getenv("LARECOMP_FPS") ? atoi(getenv("LARECOMP_FPS")) : -1;
-        env = e == 30 || e == 60 || e == 90 || e == 120 ? e : -1;
-    }
-    return env > 0 ? env : g_settings.frame_rate;
+    return 60;
 }
 
 uint32_t rt_sim_step_bits(int negative) {

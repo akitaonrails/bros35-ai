@@ -41,6 +41,7 @@ typedef struct {  // a real player of the match
     int spoofed;     // (messages it sent as another player: dropped)
     uint64_t attack_window_ms;
     int attacks;     // (its enemies sent this second: what counts toward the bots' knockouts)
+    int watching;    // (out, the player it watches: its ChangeWatch; -1 none)
 } Human;
 
 typedef struct Ghost Ghost;  // a recorded run (ghosts.c)
@@ -122,4 +123,5 @@ void ghosts_tick(Match *m, uint64_t now, int keep);  // (the bots' thread) input
 void ghosts_record(Match *m, int hk, int rpc, const uint8_t *p, size_t n);  // a player's message
 void ghosts_record_end(Match *m, int hk);     // its run is over (kept if long enough)
 void ghosts_tile_death(Match *m, int hk, int id);  // a player's game: bot id's Mario died in its tile
+void ghosts_watched(Match *m, int id, uint64_t now);  // a player watches bot id: a run for it, if it has none
 void ghosts_free(Match *m);                   // (the match is gone)
