@@ -58,6 +58,9 @@ cp bros35-server /opt/bros35-server/bros35-server.new && mv -f /opt/bros35-serve
 sudo systemctl restart bros35-server
 ```
 
+More options go in `/opt/bros35-server/options` (that user's file too), read at every start:
+`BROS35_OPTIONS=--lobby-wait 60 --max-players 20`, then restart the service.
+
 To remove it: `sudo systemctl disable --now bros35-server`, then delete `/etc/systemd/system/bros35-server.service`,
 `/etc/sudoers.d/bros35-server`, `/opt/bros35-server` and `/var/lib/bros35-server`, `sudo userdel bros35`, and the ufw
 rule (`sudo ufw status numbered`, `sudo ufw delete <number>`).

@@ -9,7 +9,9 @@ Wants=network-online.target
 [Service]
 User=bros35
 Group=bros35
-ExecStart=/opt/bros35-server/bros35-server --no-log-files --ghosts /var/lib/bros35-server/ghosts
+# (more options, such as BROS35_OPTIONS=--lobby-wait 60: /opt/bros35-server/options, which the installing user owns)
+EnvironmentFile=-/opt/bros35-server/options
+ExecStart=/opt/bros35-server/bros35-server --no-log-files --ghosts /var/lib/bros35-server/ghosts $BROS35_OPTIONS
 Restart=on-failure
 RestartSec=5
 StateDirectory=bros35-server
