@@ -93,3 +93,53 @@ P1 is testable solo. Expect this to span several sessions.
   (lifecycle ownership in `auto_matchmake` / `handoff_thread`).
 - Desync between independently-simulating clients if any RPC isn't forwarded faithfully.
 - The host's own game must keep running for the match to proceed (host = player); if the host leaves, the match ends.
+
+## Handoff — build, run, and continue (P1 + P2 done; P3 next)
+
+### Current state
+- **P1 (joiner routing)** and **P2 (host networking)** are done and verified (see the phase list above). Everything
+  is behind settings that default off, so a normal game is unchanged.
+- Commits on this branch: the design doc, `Self-hosted server P1 …`, `… P2 …`, and the two "mark Phase N done".
+- The **real Nextendo** online bug is unrelated and unresolved: Nextendo's game server answers the Linux build's
+  login with `Authentication::TokenParseError` (`0x80680002`) even with a fresh token, while the same email login
+  works on Windows. Pinning it would need a byte-level diff of the login the Windows build sends (the stock build's
+  `LARECOMP_NEX_TRACE` dir dump excludes the login packet; a temporary build that includes it, on both OSes, would
+  show the difference). Self-hosting sidesteps it entirely.
+
+### Try P1+P2 today (needs two machines)
+1. **Host:** F1 → Gameplay → Online → **Host a server** = on → start a 35‑Player Battle. `bros35.log` prints
+   `hosting a server: <ip>:42400`. For internet play, forward TCP **42400–42401** to the host.
+2. **Joiner:** F1 → Gameplay → Online → **Self-hosted server** = `<host-ip>:42400` → start a 35‑Player Battle.
+   Today the joiner connects and completes the NEX handshake with the host, but is **not yet merged into the host's
+   lobby** — that is Phase 3. `tools/selfhost/hostprobe.py <host> 42400` checks a host is reachable and handshakes.
+
+### Build
+- **Windows:** `docs/BUILD-windows.md` (MSYS2). **Linux:** `make appimage` (podman; `tools/linux/appimage.sh`),
+  or the fast path used during this work — build only the executable in the container and repack the AppImage:
+  ```
+  podman run --rm --arch amd64 -v "$PWD:/src" -w /src localhost/bros35-build:amd64 \
+    make -j"$(nproc)" B=build/linux/x86_64/game DEPS=/src/build/linux/x86_64/deps SHADERC=-lshaderc_shared \
+    ARCH=x86_64 build/linux/x86_64/game/bros35
+  ```
+
+### Phase 3 — the multiplayer merge (code pointers, all in `runtime/net/localnex.c` + `bots.c`)
+Today matchmaking is single-player: one real player (node 1) + 34 bots (`BOT_PID_BASE + 2..35`), the player owns the
+lobby, and the relay delivers bot RPCs to that one player. To let real joiners take slots:
+1. **Per-joiner identity.** `auth_login` sets single globals `g_player_pid` / `g_player_secure`. Make the server hold
+   a list of connections; give each logging-in joiner a distinct PID and the next free node (1..35).
+2. **Shared lobby.** A joiner's `auto_matchmake` must join the host's existing lobby (one `gid`) instead of creating
+   a fresh 35-bot one; `handoff_thread` emits `3001` (player joined) to everyone and the bot count becomes
+   35 − (real players).
+3. **Relay forwarding (the core).** `relay_conn_thread` / `local_relay_send_rpc` / `send_to_player` deliver bot RPCs
+   to the single player. Generalize to the connection list: forward each real client's eagle RPCs (InputKey 31,
+   ChangeTarget 32, Attack 33, PopEnemy 34, UseItem 36, Dead 38 …) to every *other* real client, tagged with the
+   sender's node. Bots keep generating for their slots (`bots.c`).
+4. **Match lifecycle.** Agree one "GO!" / clock across clients (today the host's game drives it via `match_thread`).
+   The bots are driven by the host game's CPU (`bots.c rt_remote_waiting`), so keep the host as a player.
+
+### Testing P3
+Full two-player play needs a second real game (host + friend). For solo iteration, grow
+`tools/selfhost/hostprobe.py` into a synthetic joiner: after the SYN/CONNECT it already does, add `auth_login`
+(protocol 10 method 6 — the local server accepts any token) and `auto_matchmake` (protocol 109), then open the relay
+and assert the host forwards the host-player's RPCs to it. That exercises identity + lobby join + forwarding without a
+second full client.
