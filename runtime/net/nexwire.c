@@ -5,7 +5,9 @@
 #include <stdlib.h>
 #include <string.h>
 
+#ifndef NEXWIRE_CODEC_ONLY  // (bros35-server builds the codecs alone: server/, docs/server.md)
 #include "../rt.h"
+#endif
 
 // ---------------------------------------------------------------- WebSocket
 void ws_reader_init(WsReader *r, bool expect_http) {
@@ -162,6 +164,7 @@ bool rmc_parse(const uint8_t *d, size_t n, RmcMessage *m) {
     return true;
 }
 
+#ifndef NEXWIRE_CODEC_ONLY
 // ---------------------------------------------------------------- traces
 void nex_trace_init(NexTrace *t, int id) {
     memset(t, 0, sizeof *t);
@@ -251,3 +254,4 @@ void nex_trace_feed(NexTrace *t, int dir, const void *data, size_t n, const char
         }
     }
 }
+#endif  // NEXWIRE_CODEC_ONLY

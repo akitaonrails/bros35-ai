@@ -124,6 +124,7 @@ struct Sock {
     uint64_t count;
     char host[128];    // the name it connected to, if known (logs, TLS name)
     bool plain;        // a local server's (a bot match): its "TLS" is plain bytes (runtime/services/ssl.c)
+    bool relay;        // (plain) to a bros35 server's relay: the game's side adds its own messages (runtime/net/bots.c)
 };
 static Sock *g_slot[MAX_FD];
 static pthread_mutex_t g_fd_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -170,6 +171,7 @@ void net_sock_put(Sock *so) {
 }
 intptr_t net_sock_handle(Sock *so) { return (intptr_t)so->hs; }
 bool net_sock_plain(Sock *so) { return so->plain; }
+bool net_sock_relay(Sock *so) { return so->relay; }
 
 // waits until the socket is ready for ev (POLLIN / POLLOUT); false on timeout (ms, -1 = none) or error
 static bool wait_ready(hsock h, short ev, int ms) {
@@ -678,11 +680,18 @@ static void bsd(Service *s, IpcReq *req, IpcResp *resp) {
         pthread_mutex_lock(&g_fd_lock);
         snprintf(f->host, sizeof f->host, "%s", name);
         pthread_mutex_unlock(&g_fd_lock);
-        {   // a bot match's servers (inside bros35, on this PC), or a self-hosted server the player is joining: both
+        {   // a bot match's servers (inside bros35, on this PC), or the bros35 server the player plays on: both
             // are reached plain (no TLS). local_map_connect remaps the 10.53.53.x bot server to a localhost port;
-            // custom_server_map_connect remaps the initial game-server connection to the host's port.
+            // custom_server_map_connect sends the game's server and relay connections to the bros35 server's ports.
             uint32_t rip;
             uint16_t rport;
+            bool relay = a.sin_addr.s_addr == LOCAL_RELAY_IP;
+            if (relay && (local_match_active() || custom_server_active())) {
+                bots_relay_connecting();  // (a new match)
+                pthread_mutex_lock(&g_fd_lock);
+                f->relay = true;
+                pthread_mutex_unlock(&g_fd_lock);
+            }
             if (local_map_connect(a.sin_addr.s_addr, a.sin_port, &rip, &rport)) {
                 if (!name[0]) snprintf(name, sizeof name, "%s", a.sin_addr.s_addr == LOCAL_NEX_IP ? "local game server" : "local relay");
                 a.sin_addr.s_addr = rip, a.sin_port = rport;
@@ -690,7 +699,7 @@ static void bsd(Service *s, IpcReq *req, IpcResp *resp) {
                 f->plain = true;
                 pthread_mutex_unlock(&g_fd_lock);
             } else if (custom_server_map_connect(a.sin_addr.s_addr, a.sin_port, &rip, &rport)) {
-                if (!name[0]) snprintf(name, sizeof name, "self-hosted server");
+                if (!name[0]) snprintf(name, sizeof name, "bros35 server");
                 a.sin_addr.s_addr = rip, a.sin_port = rport;
                 pthread_mutex_lock(&g_fd_lock);
                 f->plain = true;
@@ -711,9 +720,12 @@ static void bsd(Service *s, IpcReq *req, IpcResp *resp) {
                 }
             }
         }
-        if (f->type == 1)
+        if (f->type == 1) {
+            char errt[16] = "";  // (106, EISCONN: the game asking again about a connection that went through)
+            if (e && e != L_EINPROGRESS) snprintf(errt, sizeof errt, "%d", e);
             LOG("[net] connect %s%s%s:%u (socket %d)%s%s\n", name, name[0] ? " " : "", ip_text(a.sin_addr.s_addr, ipt),
-                ntohs(a.sin_port), fd, e == L_EINPROGRESS ? ": in progress" : e ? ": failed, errno " : "", e && e != L_EINPROGRESS ? (sprintf(ipt, "%d", e), ipt) : "");
+                ntohs(a.sin_port), fd, e == L_EINPROGRESS ? ": in progress" : e ? ": failed, errno " : "", errt);
+        }
         reply(resp, 0, e);
         break;
     }

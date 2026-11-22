@@ -13,6 +13,7 @@ void net_sock_put(Sock *so);
 intptr_t net_sock_handle(Sock *so);
 // connected to a local server (a bot match): its TLS is plain bytes
 bool net_sock_plain(Sock *so);
+bool net_sock_relay(Sock *so);  // (plain, to a bros35 server's relay: runtime/net/bots.c bots_relay_sent)
 // the host name it was connected to, as the game looked it up ("" if not known)
 void net_sock_host(Sock *so, char *out, size_t n);
 // waits until it can be read (or written); false on timeout (ms, -1 = none). Host sockets are always non-blocking.

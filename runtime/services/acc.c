@@ -80,7 +80,7 @@ static void manager(Service *s, IpcReq *req, IpcResp *resp) {
         IpcBuf *b = out_buf(req, 0);
         static char tok[4096];
         bool ok = nextendo_id_token(tok, sizeof tok);
-        if (!ok && (local_match_active() || custom_server_active())) ok = true, snprintf(tok, sizeof tok, "bros35-local-match");  // (the local / self-hosted server takes any)
+        if (!ok && (local_match_active() || custom_server_active())) ok = true, snprintf(tok, sizeof tok, "bros35-local-match");  // (the local / bros35 server takes any)
         size_t n = ok ? strlen(tok) : 0;
         if (b && b->size) {
             memset((void *)(uintptr_t)b->addr, 0, b->size);
