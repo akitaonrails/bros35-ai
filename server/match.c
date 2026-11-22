@@ -27,7 +27,7 @@ int match_create(uint32_t gid, int n, const uint64_t *pids, const char (*tokens)
     for (int i = 0; i < n; i++) {
         m->h[i].pid = pids[i];
         memcpy(m->h[i].token, tokens[i], 48);
-        m->h[i].id = m->h[i].counter_id = -1;
+        m->h[i].id = m->h[i].counter_id = m->h[i].watching = -1;
     }
     for (int i = 0; i < 36; i++) m->human_at[i] = -1;
     m->counters[0] = (uint64_t)(35 - n);  // (each game raises counter 0 as it arrives: its id is the value before)
@@ -153,6 +153,12 @@ static void on_rpc(Match *m, int hk, int rpc, const int *targets, int nt, const 
             LOG("[match %u] player %d sends a message (%d) as player %d: dropped\n", m->gid, h->id, rpc,
                 n ? p[0] >> 1 : -1);
         return;
+    }
+    if (rpc == RPC_WATCH && n >= 2) {  // (ChangeWatch: the player's id, then the one it now watches - 7 bits each)
+        int watched = ((p[0] & 1) << 6) | p[1] >> 2;
+        h->watching = watched < 35 ? watched : -1;
+        LOG("[match %u] player %d watches %s %d\n", m->gid, h->id, watched < 35 ? "player" : "nobody", watched);
+        if (watched < 35 && m->state == M_PLAYING) ghosts_watched(m, watched, mono_ms());
     }
     // to the players it names: everyone (1025), everyone else (1024), or nodes
     bool all = false, others = false;

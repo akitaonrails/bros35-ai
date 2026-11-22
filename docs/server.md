@@ -116,6 +116,12 @@ matchmaking, then eagle (WebSocket, bit-packed packets) for the match. The serve
   most 80%): its first courses are one run's, and bots replay the runs made on it (each run on up to three bots, the
   copies starting a moment later so they part ways). A copy, or a run past its first course, can die somewhere the
   recording didn't: only the games see that, in the bot's tile.
+- **Spectating** (`runtime/net/bots.c`, `server/ghosts.c` `ghosts_watched`): after a knockout the game watches a
+  player picked at random and moves on only once that player is out. With bots, most courses stand still. So the
+  game prefers a course that moves, leaves one that stands still for another that moves, and moves on 1.5 s after
+  the watched player is out. When it watches a bot that never had a run (each game names the player it watches,
+  ChangeWatch), the server starts one of the match's recorded runs on it, and it knocks out a watched bot whose run
+  is over. While a knocked-out player watches, the bots go out at half a match's pace instead of the fast finish.
 - **The game's own message** (`runtime/net/bots.c`, `runtime/services/ssl.c` `relay_extra`): a game that sees a bot's
   Mario die in its tile without its Dead tells the server, with a WebSocket frame of its own written into its relay
   connection between two of the game's frames: eagle RPC 100 to node 0 (the server), with the bot's player id. The

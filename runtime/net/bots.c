@@ -104,9 +104,163 @@ static void rt_remote_waiting(Cpu *c) {
     }
 }
 
+// ---------------------------------------------------------------- spectating
+// After a knockout the player may watch another player's course big (the match manager: main 0x7760 every frame;
+// +0x2a8 its state, 10 while watching; +0x2ad the watched player's slot in the players at +0x110, +0x118 the player's
+// own). The game picks whom at random among the players still in (0x7f60) and moves on only when that player is out
+// and its playback has caught up. In a server's match most bots send no input, so their courses stand still: watching
+// one showed a frozen picture until the server knocked it out. Here (tools/patches.py, both function entries):
+// - rt_watch_choose: the pick prefers a player whose course is moving (its playback played a frame in the last
+//   1.5 s); none moving: the game's own pick;
+// - rt_spectate_frame: every frame, which courses move; a watched course that stood still for 3 s while another
+//   moves is left for that one; and a bot replaying a run whose playback stopped though input waits (its Mario fell
+//   in a pit, which isn't the knockout the tile check sees) is reported like a tile death.
+// The server (server/match.c) also starts a recorded run on a watched bot that has none, when the match has runs.
+#define REMOTE_VTABLE 0xd8de68
+#define WATCH_SET 0x8120  // (manager, slot): watch that player
+static _Atomic uint64_t g_moved_ms[35];  // when each player's playback last played a frame (mono_ms)
+static uint32_t g_frame_seen[35];
+static uint64_t g_watch_switch_ms;
+static bool g_fresh_runs = true;  // (watching a course that hadn't started gets the server to start a run on it)
+
+static bool is_remote(uint64_t p) {
+    return p >= GUEST_LO && p < GUEST_HI && LD64(p) == MAIN_BASE + REMOTE_VTABLE;
+}
+static int queued_input(uint64_t p) {  // input chunks waiting in a remote player's queue
+    int n = 0;
+    for (uint64_t q = LD64(p + 0x210), end = LD64(p + 0x218); q && q < end && n < 64; q += 8) {
+        uint64_t ev = LD64(q);
+        n += ev >= GUEST_LO && ev < GUEST_HI && LD8(ev) == 2;
+    }
+    return n;
+}
+// a game function called from a patch: arguments in, x0 back; every register as it was afterwards
+static uint64_t call_game(Cpu *c, uint64_t addr, uint64_t a0, uint64_t a1) {
+    static Cpu save;  // (the game's match thread only)
+    memcpy(&save, c, sizeof save);
+    c->x[0] = a0, c->x[1] = a1;
+    guest_call(c, addr);
+    uint64_t r = c->x[0];
+    memcpy(c, &save, sizeof save);
+    return r;
+}
+// whether slot i holds a player still in, other than the player's own (the game's own test: +0x19d, vt+0xe0 "out")
+static bool watchable(Cpu *c, uint64_t mgr, int i) {
+    uint64_t p = LD64(LD64(mgr + 0x110) + (uint64_t)i * 8);
+    if (!p || p < GUEST_LO || p >= GUEST_HI || p == LD64(mgr + 0x118) || !LD8(p + 0x19d)) return false;
+    return !(call_game(c, LD64(LD64(p) + 0xe0), p, 0) & 1);
+}
+static bool moving(int id, uint64_t now) { return id >= 0 && id < 35 && g_moved_ms[id] && now - g_moved_ms[id] < 1500; }
+
+// a player still in whose course is moving (fresh: one whose course hasn't started - a bot the server can start a
+// recorded run on), picked at random (-1: none)
+static int pick_moving(Cpu *c, uint64_t mgr, int not_slot, uint64_t now, bool fresh) {
+    int cand[35], n = 0;
+    for (int i = 0; i < 35; i++) {
+        if (i == not_slot) continue;
+        uint64_t p = LD64(LD64(mgr + 0x110) + (uint64_t)i * 8);
+        if (!is_remote(p)) continue;
+        int id = LD8(p + 0x1f0);
+        bool ok = fresh ? id < 35 && LD32(p + 0x154) < 90 && !moving(id, now) : moving(id, now);  // (idle: a few frames)
+        if (ok && watchable(c, mgr, i)) cand[n++] = i;
+    }
+    return n ? cand[rand() % n] : -1;
+}
+
+int rt_watch_choose(Cpu *c) {  // (tools/patches.py: 0x7f60's entry; >= 0: its answer, -1: the game's own pick)
+    // (only for spectating - its calls from 0x7760; the game picks at random elsewhere too, e.g. a Random target)
+    if (!server_match() || (c->x[30] != MAIN_BASE + 0x7894 && c->x[30] != MAIN_BASE + 0x7aac)) return -1;
+    uint64_t mgr = c->x[0], now = mono_ms();
+    int i = pick_moving(c, mgr, -1, now, false);
+    const char *why = "whose course is moving";
+    if (i < 0) i = pick_moving(c, mgr, -1, now, true), why = "whose course hasn't started (the server may start a run)";
+    if (i >= 0) LOG("[spectate] watching player %d, %s\n", LD8(LD64(LD64(mgr + 0x110) + (uint64_t)i * 8) + 0x1f0), why);
+    else LOG("[spectate] no course is moving: the game picks whom to watch\n");
+    return i;
+}
+
+void rt_spectate_frame(Cpu *c) {  // (tools/patches.py: 0x7760's entry, every frame of a match)
+    if (!server_match()) return;
+    uint64_t mgr = c->x[0], players = LD64(mgr + 0x110), now = mono_ms();
+    if (!players || players < GUEST_LO || players >= GUEST_HI) return;
+    for (int i = 0; i < 35; i++) {
+        uint64_t p = LD64(players + (uint64_t)i * 8);
+        if (!is_remote(p)) continue;
+        int id = LD8(p + 0x1f0);
+        if (id >= 35) continue;
+        uint32_t fr = LD32(p + 0x154);
+        if (fr != g_frame_seen[id]) {
+            if (fr > g_frame_seen[id]) g_moved_ms[id] = now;
+            g_frame_seen[id] = fr;
+        }
+        // a replay that stopped with input waiting: reported once (the server takes it only for a bot on a run)
+        if (fr && g_moved_ms[id] && now - g_moved_ms[id] > 2500 && !LD8(p + 0x158) && queued_input(p) >= 2) {
+            uint64_t bit = 1ull << id;
+            if (!(atomic_fetch_or(&g_reported, bit) & bit)) {
+                atomic_fetch_or(&g_report, bit);
+                LOG("[bots] player %d's playback stopped at frame %u with input waiting (a fall?): the server is told\n",
+                    id, fr);
+            }
+        }
+    }
+    // Watching (state 10): the watched player out for 1.5 s (the game moves on only once its playback has nothing
+    // queued - a run's last input chunk can stay behind its knockout for good), or its course standing still for 3 s
+    // while another moves or one hasn't started: watch another (moving, else not started, else the game's own pick).
+    static int out_slot = -1, seen_slot = -1;
+    static uint64_t out_since;
+    if (LD32(mgr + 0x2a8) != 10) { out_slot = seen_slot = -1; return; }
+    int slot = (int8_t)LD8(mgr + 0x2ad);
+    if (slot < 0 || slot >= 35) return;
+    if (slot != seen_slot) {  // (a player just picked: 5 s to get going - the game names it to the server every 2 s
+                              // or so, and a run the server starts then plays after its first half second)
+        seen_slot = slot, g_watch_switch_ms = now;
+        return;
+    }
+    uint64_t w = LD64(players + (uint64_t)slot * 8);
+    if (!is_remote(w)) return;
+    int id = LD8(w + 0x1f0);
+    if (id >= 35) return;
+    bool out = LD8(w + 0x158);
+    if (!out) out_slot = -1;
+    else if (out_slot != slot) out_slot = slot, out_since = now;
+    bool stuck = out && now - out_since >= 1500;
+    bool still = !out && !(g_moved_ms[id] && now - g_moved_ms[id] < 3000);
+    if ((!stuck && !still) || now - g_watch_switch_ms < (stuck ? 1500 : 5000)) return;
+    g_watch_switch_ms = now;
+    // (a course that hadn't started still hasn't after its 5 s: the server has no runs to start this match - no more
+    // hopping between courses that stand still)
+    if (still && LD32(w + 0x154) < 90 && g_fresh_runs) {
+        g_fresh_runs = false;
+        LOG("[spectate] no recorded runs start on watched bots this match\n");
+    }
+    int to = pick_moving(c, mgr, slot, now, false);
+    if (to < 0 && (stuck || g_fresh_runs)) to = pick_moving(c, mgr, slot, now, true);
+    if (to < 0 && stuck) {
+        int pick = (int8_t)(uint8_t)call_game(c, MAIN_BASE + 0x7f60, mgr, 0);  // (the game's own: a player still in)
+        if (pick >= 0 && pick < 35 && pick != slot) to = pick;
+    }
+    if (to < 0) return;
+    LOG("[spectate] player %d%s: watching player %d instead\n", id, stuck ? " is out" : "'s course stands still",
+        LD8(LD64(players + (uint64_t)to * 8) + 0x1f0));
+    call_game(c, MAIN_BASE + WATCH_SET, mgr, (uint64_t)to);
+}
+
+// (debug) LARECOMP_SEND_TRACE=1: every match event the game sends (main 0x86b0, vt+0x20), its type and who called
+static GuestFn g_send_event;
+static void rt_send_event_trace(Cpu *c) {
+    uint64_t ev = c->x[1];
+    LOG("[trace] send event type %u bytes %02x %02x %02x %02x %02x from lr %llx\n", LD8(ev), LD8(ev), LD8(ev + 1),
+        LD8(ev + 2), LD8(ev + 3), LD8(ev + 4), (unsigned long long)c->x[30]);
+    g_send_event(c);
+}
+
 void bots_hooks_init(void) {  // (runtime/hle/game.c game_hooks_init: each boot, after dispatch_init)
     static bool hooked;
     if (hooked) return;
+    if (getenv("LARECOMP_SEND_TRACE")) {
+        g_send_event = dispatch_lookup(MAIN_BASE + 0x86b0);
+        if (g_send_event) hle_override(MAIN_BASE + 0x86b0, rt_send_event_trace, "send event (trace)");
+    }
     uint64_t a = MAIN_BASE + REMOTE_WAITING;
     g_remote_waiting = dispatch_lookup(a);
     if (!g_remote_waiting || LD32(a) != REMOTE_WAITING_WORD) {
@@ -121,7 +275,8 @@ void bots_hooks_init(void) {  // (runtime/hle/game.c game_hooks_init: each boot,
 // ---------------------------------------------------------------- the game's own message to the server
 void bots_relay_connecting(void) {
     g_reported = 0, g_report = 0;
-    for (int i = 0; i < 35; i++) g_input_ms[i] = 0;
+    for (int i = 0; i < 35; i++) g_input_ms[i] = 0, g_moved_ms[i] = 0, g_frame_seen[i] = 0;
+    g_watch_switch_ms = 0, g_fresh_runs = true;
 }
 
 // The game's relay connection is WebSocket frames, plain on a bros35 server (its own or one online): after the

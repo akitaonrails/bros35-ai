@@ -298,6 +298,8 @@ static void send_chunk(Match *m, int b, uint64_t now, int keep) {
         r->active = false;
         m->scripted[b] = false;  // (the run is over with the bot still in: it waits there; the match's pace takes it)
         LOG("[match %u] bot %d's run is over (%d frames); it waits there\n", m->gid, b, g->nin);
+        for (int k = 0; k < m->n; k++)  // (someone watching it: out soon, so their game moves on to a course that moves)
+            if (!m->h[k].left && m->h[k].watching == b) m->due_ko[b] = now + 2500, m->due_killer[b] = 127;
         return;
     }
     int count = total - from < 30 ? total - from : 30;
@@ -391,6 +393,21 @@ void ghosts_tick(Match *m, uint64_t now, int keep) {
         }
         while (r->active && now >= r->start + (uint64_t)(r->chunk + 1) * 500) send_chunk(m, b, now, keep);
     }
+}
+
+// A player watches bot id (its ChangeWatch, once out): a bot that never had a run stands at the start of the match's
+// first course, and the match's runs are all of that course - one of them starts on it now, so what's watched moves.
+void ghosts_watched(Match *m, int id, uint64_t now) {
+    if (id < 0 || id >= 35 || m->is_human[id] || !m->alive[id]) return;
+    if (m->run[id].g && !m->run[id].active && !m->run[id].dead_sent) {  // (its run is over: it stands still - out soon)
+        m->due_ko[id] = now + 2500, m->due_killer[id] = 127;
+        return;
+    }
+    if (m->run[id].g || !m->nghosts) return;
+    m->run[id] = (GhostRun){.g = m->ghosts[rnd() % (uint32_t)m->nghosts], .start = now, .active = true};
+    m->scripted[id] = true;
+    m->tile_dead[id] = false;
+    LOG("[match %u] bot %d is watched: it replays a recorded run (%d frames)\n", m->gid, id, m->run[id].g->nin);
 }
 
 void ghosts_tile_death(Match *m, int hk, int id) {

@@ -331,8 +331,9 @@ dist:
 	cp -R build/zig-slim "$(DIST)/zig"
 	cp runtime/cpu.h runtime/simd.h runtime/simd_fp.h runtime/gamelib.h tools/gamelib_entry.c runtime/hle/hle_symbols.txt \
 	    "$(DIST)/gamelib-src/"
-	cp third_party/fonts/Baloo2/Baloo2-SemiBold.ttf "$(DIST)/"  # (start screen font, OFL)
-	cp third_party/fonts/Baloo2/OFL.txt "$(DIST)/Baloo2-OFL.txt"
+	cp third_party/fonts/PressStart2P/PressStart2P-Regular.ttf third_party/fonts/Rubik/Rubik-SemiBold.ttf "$(DIST)/"  # (the UI's fonts, OFL)
+	cp third_party/fonts/PressStart2P/OFL.txt "$(DIST)/PressStart2P-OFL.txt"
+	cp third_party/fonts/Rubik/OFL.txt "$(DIST)/Rubik-OFL.txt"
 	cp recomplauncher.json "$(DIST)/"  # (the launcher's profile: setup, settings, saves)
 	cp README.md LICENSE "$(DIST)/"  # (licenses and source links of the bundled components: README "License")
 	cp build/ffx/amd_fidelityfx_loader_vk.dll build/ffx/amd_fidelityfx_upscaler_vk.dll build/ffx/AMD-FSR-LICENSE.md "$(DIST)/"  # (FSR 3 / 4)

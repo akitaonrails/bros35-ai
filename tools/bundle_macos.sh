@@ -42,8 +42,9 @@ cp runtime/cpu.h runtime/simd.h runtime/simd_fp.h runtime/gamelib.h tools/gameli
    "$C/Resources/gamelib-src/"
 cp docs/icon/icon.icns "$C/Resources/icon.icns"
 cp docs/icon/icon_1024.png "$C/Resources/icon.png"  # (window / Dock icon at run time)
-cp third_party/fonts/Baloo2/Baloo2-SemiBold.ttf "$C/Resources/Baloo2-SemiBold.ttf"  # (start screen; OFL, README "License")
-cp third_party/fonts/Baloo2/OFL.txt "$C/Resources/Baloo2-OFL.txt"
+cp third_party/fonts/PressStart2P/PressStart2P-Regular.ttf third_party/fonts/Rubik/Rubik-SemiBold.ttf "$C/Resources/"  # (the UI's fonts; OFL, README "License")
+cp third_party/fonts/PressStart2P/OFL.txt "$C/Resources/PressStart2P-OFL.txt"
+cp third_party/fonts/Rubik/OFL.txt "$C/Resources/Rubik-OFL.txt"
 cp README.md LICENSE "$C/Resources/"  # (licenses and source links of the bundled components: README "License")
 if otool -L "$EXE" | grep -q libvulkan; then  # (the Vulkan renderer; MAC_RENDERER=metal builds have none of this)
     MVK=$DEPS/lib/libMoltenVK.dylib

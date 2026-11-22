@@ -25,7 +25,9 @@ done
 
 # assets: copied into the data root at the first start (runtime/paths.c)
 rm -rf "$A/assets" && mkdir -p "$A/assets"
-cp third_party/fonts/Baloo2/Baloo2-SemiBold.ttf third_party/fonts/Baloo2/OFL.txt "$A/assets/"
+cp third_party/fonts/PressStart2P/PressStart2P-Regular.ttf third_party/fonts/Rubik/Rubik-SemiBold.ttf "$A/assets/"
+cp third_party/fonts/PressStart2P/OFL.txt "$A/assets/PressStart2P-OFL.txt"
+cp third_party/fonts/Rubik/OFL.txt "$A/assets/Rubik-OFL.txt"
 cp docs/icon/icon_1024.png "$A/assets/icon.png"
 
 # Gradle (its wrapper, android/gradlew: what Android Studio's Build > Build APK runs too)

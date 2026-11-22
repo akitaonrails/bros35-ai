@@ -23,6 +23,7 @@ extern "C" {
 #include "../nvn/dlss.h"
 #include "../nvn/fsr.h"
 #include "../hle/wiimote.h"
+#include "../hle/enemies.h"
 #include "menu.h"
 void input_reset(void);
 void controls_bindings_draw(float scale);  // controls_ui.mm
@@ -337,7 +338,7 @@ void menu_apply_window_requests(void *win) {
 static bool g_inited;
 static ImGuiContext *g_ctx;  // ours: the start screen (back to it after a reboot) has its own context
 static ImFont *g_font, *g_font_big;
-static ImFont *g_menu_font, *g_menu_font_big;  // the menu window (Baloo 2); everything else keeps g_font
+static ImFont *g_menu_font, *g_menu_font_big;  // the menu window (Rubik, Press Start 2P); everything else keeps g_font
 static int g_tab, g_tab_request = -2;  // (-2: no request; -1 is the Prelaunch tab)
 static int g_focus_tab = -99;  // put the nav cursor on this tab next frame (-100: the selected one; -99: none)
 static int g_focus_frames;
@@ -354,18 +355,18 @@ static void style_init(void) {
     s.WindowPadding = ImVec2(28, 24); s.FramePadding = ImVec2(14, 8); s.ItemSpacing = ImVec2(14, 12);
     s.WindowBorderSize = 0; s.ScrollbarSize = 18; s.ScrollbarRounding = 2;
     theme::apply(s);
-    // the game's pause screens (theme.h mp_*): ImGui's own widgets - the Controls page's sliders and check boxes,
-    // buttons, fields - in their orange; the window, the tabs and the option rows are drawn (menu_render, tabs_body,
+    // the menu's palette (theme.h mp_*): ImGui's own widgets - the Controls page's sliders and check boxes, buttons,
+    // fields - in brick red and gold; the window, the tabs and the option rows are drawn (menu_render, tabs_body,
     // option_rows.mm)
     ImVec4 *c = s.Colors;
     c[ImGuiCol_WindowBg] = theme::mp_bg;  // (the menu's own window: drawn, menu_render)
     c[ImGuiCol_ChildBg] = ImVec4(0, 0, 0, 0);
-    c[ImGuiCol_PopupBg] = ImVec4(0.03f, 0.025f, 0.02f, 0.98f);
+    c[ImGuiCol_PopupBg] = ImVec4(0.03f, 0.04f, 0.12f, 0.98f);
     c[ImGuiCol_Text] = theme::mp_text;
-    c[ImGuiCol_TextDisabled] = ImVec4(0.55f, 0.45f, 0.36f, 1);
+    c[ImGuiCol_TextDisabled] = ImVec4(0.55f, 0.58f, 0.72f, 1);
     c[ImGuiCol_FrameBg] = c[ImGuiCol_Button] = c[ImGuiCol_Header] = theme::mp_fill;
     c[ImGuiCol_FrameBgHovered] = c[ImGuiCol_ButtonHovered] = c[ImGuiCol_HeaderHovered] = theme::mp_fill_hot;
-    c[ImGuiCol_FrameBgActive] = c[ImGuiCol_ButtonActive] = c[ImGuiCol_HeaderActive] = ImVec4(0.75f, 0.32f, 0.08f, 0.95f);
+    c[ImGuiCol_FrameBgActive] = c[ImGuiCol_ButtonActive] = c[ImGuiCol_HeaderActive] = ImVec4(0.95f, 0.30f, 0.16f, 0.95f);
     c[ImGuiCol_CheckMark] = theme::mp_bright;
     c[ImGuiCol_SliderGrab] = theme::mp_line;
     c[ImGuiCol_SliderGrabActive] = theme::mp_bright;
@@ -373,8 +374,8 @@ static void style_init(void) {
     c[ImGuiCol_Separator] = ImVec4(theme::mp_line.x, theme::mp_line.y, theme::mp_line.z, 0.45f);
     c[ImGuiCol_Border] = ImVec4(theme::mp_line.x, theme::mp_line.y, theme::mp_line.z, 0.55f);
     c[ImGuiCol_ScrollbarBg] = ImVec4(0, 0, 0, 0.25f);
-    c[ImGuiCol_ScrollbarGrab] = ImVec4(0.45f, 0.18f, 0.05f, 0.9f);
-    c[ImGuiCol_ScrollbarGrabHovered] = ImVec4(0.70f, 0.30f, 0.08f, 1);
+    c[ImGuiCol_ScrollbarGrab] = ImVec4(0.50f, 0.38f, 0.08f, 0.9f);
+    c[ImGuiCol_ScrollbarGrabHovered] = ImVec4(0.78f, 0.58f, 0.10f, 1);
     c[ImGuiCol_ScrollbarGrabActive] = theme::mp_line;
     c[ImGuiCol_TableHeaderBg] = theme::mp_fill;
     // (tabs_body draws the tabs' shapes under ImGui's labels)
@@ -404,13 +405,16 @@ static void init(void) {
         if (!g_font) g_font = io.Fonts->AddFontFromFileTTF(p, 34, &cfg);
         if (g_font && !g_font_big) { ImFontConfig b = cfg; b.FontNo = 0; g_font_big = io.Fonts->AddFontFromFileTTF(p, 56, &b); }
     }
-    // the menu window itself: Baloo 2 SemiBold, as on the start screen (shipped, OFL), at its Settings window's sizes; the
-    // FPS counter, overlays and on-screen keyboard keep the fonts above
-    char baloo[1024];
-    if (const char *f = getenv("LARECOMP_MENU_FONT")) strlcpy(baloo, f, sizeof baloo);  // (test) another weight / face
-    if (getenv("LARECOMP_MENU_FONT") || rt_resource("Baloo2-SemiBold.ttf", "third_party/fonts/Baloo2/Baloo2-SemiBold.ttf", baloo, sizeof baloo)) {
-        g_menu_font = io.Fonts->AddFontFromFileTTF(baloo, 39, &cfg);
-        g_menu_font_big = io.Fonts->AddFontFromFileTTF(baloo, 72, &cfg);
+    // the menu window itself, as on the start screen (both shipped, OFL): Rubik SemiBold for its rows, Press Start 2P
+    // (the NES's pixel letters) for its titles, at its Settings window's sizes; the FPS counter, overlays and on-screen
+    // keyboard keep the fonts above
+    char rows[1024], titles[1024];
+    if (const char *f = getenv("LARECOMP_MENU_FONT")) strlcpy(rows, f, sizeof rows);  // (test) another weight / face
+    if (getenv("LARECOMP_MENU_FONT") || rt_resource("Rubik-SemiBold.ttf", "third_party/fonts/Rubik/Rubik-SemiBold.ttf", rows, sizeof rows)) {
+        g_menu_font = io.Fonts->AddFontFromFileTTF(rows, 30, &cfg);
+        if (rt_resource("PressStart2P-Regular.ttf", "third_party/fonts/PressStart2P/PressStart2P-Regular.ttf", titles, sizeof titles))
+            g_menu_font_big = io.Fonts->AddFontFromFileTTF(titles, 40, &cfg);
+        else g_menu_font_big = io.Fonts->AddFontFromFileTTF(rows, 54, &cfg);
     }
     if (!g_font) g_font = io.Fonts->AddFontDefault();
     if (!g_font_big) g_font_big = g_font;
@@ -531,21 +535,7 @@ static void tab_display(void) {
                "GAME the game's world update, RENDER the game's drawing and bros35's translation of it (the "
                "CPU), GPU the graphics card's work. The largest is what holds the frame rate back - a frame at 60 "
                "fps has 16.7 ms.");
-    {
-        static const char *const rates[] = {"30", "60 (original)", "90", "120"};
-        static const int values[] = {30, 60, 90, 120};
-        int i = 1;
-        for (int k = 0; k < 4; k++) if (g_settings.frame_rate == values[k]) i = k;
-        if (opt_choice("Frame rate", &i, rates, 4, 1,
-                       "Frames per second. 60 is the game's own rate. 90 and 120 also run the game's simulation 1.5 "
-                       "or 2 times as often, so motion is smoother; game speed stays the same. 90: for 90 Hz and "
-                       "180 Hz screens - a Steam Deck OLED's - and machines that can't hold 120. 30: for slower "
-                       "machines and the Steam Deck - a steady 30 at full game speed.\n\nPick one your screen's "
-                       "refresh rate is a multiple of (with V-Sync on, 90 on a 60 or 144 Hz screen judders).\n\nWhen "
-                       "your machine can't keep up, the game still runs at full speed (down to 20 fps), only less "
-                       "smoothly.", false))
-            g_settings.frame_rate = values[i];
-    }
+    // (no Frame rate row: the game runs at 60, its own rate - runtime/hle/game.c game_frame_rate says why)
     // (runtime/nvn/vulkan/device.c present_mode; the swapchain is remade on a change)
     opt_toggle("V-Sync", &g_settings.vsync, true,
                "On: no tearing - the screen only ever shows whole frames.\n\nOff: each frame goes to the screen "
@@ -766,6 +756,20 @@ static void tab_gameplay(void) {
             LOG("[settings] player name changed\n");
         }
     }
+    opt_section("Enemies");
+    {   // (runtime/hle/enemies.c)
+        static std::vector<const char *> names;
+        if (names.empty())
+            for (int m = 0; m < enemy_mode_count(); m++) names.push_back(enemy_mode_label(m));
+        if (opt_choice("Enemies", &g_settings.enemies, names.data(), (int)names.size(), ENEMIES_NORMAL,
+                       "Which enemies the courses have. Normal: their own. Party: every enemy a surprise, picked "
+                       "from all kinds (the same mix on a course each time). All Goombas, All Bowsers and the rest: "
+                       "every enemy on every course is that one. Fire bars, cannons and the Cheep Cheeps that leap "
+                       "out in schools stay as they are.\n\nIn Course Practice and bot matches on this computer; "
+                       "a battle against other players always has the courses' own enemies (their games follow "
+                       "yours from your input alone). From the next course on."))
+            settings_save();
+    }
     opt_section("Online");
     {
         char user[64], msg[200];
@@ -779,44 +783,50 @@ static void tab_gameplay(void) {
             "Nextendo gives back (for 30 days), never your password.";
         if (!tls_available()) about += "\n\nThis build has no TLS, so it can't go online.";
         if (msg[0]) about += std::string("\n\n") + msg;
-        {   // bros35's application id on Nextendo (they only answer applications registered with them)
-            static char id[sizeof g_settings.nextendo_app_id];
-            if (!opt_text_editing("App ID")) snprintf(id, sizeof id, "%s", g_settings.nextendo_app_id);
-            if (opt_text("App ID", id, sizeof id, "from nextendo.network/developers",
-                         "Nextendo only answers applications registered with it. Register bros35 on "
-                         "nextendo.network/developers (a public desktop application, redirect http://127.0.0.1/callback, "
-                         "permissions identity and game.matchmaking) and put the application's ID (its client_id) "
-                         "here.")) {
-                char *p = id;
-                while (*p == ' ') p++;
-                snprintf(g_settings.nextendo_app_id, sizeof g_settings.nextendo_app_id, "%s", p);
-                for (char *q = g_settings.nextendo_app_id; *q; q++)
-                    if ((unsigned char)*q <= ' ') { *q = 0; break; }
-                settings_save();
-                LOG("[settings] Nextendo app ID %s\n", g_settings.nextendo_app_id[0] ? "set" : "cleared");
+        // (Nextendo's rows: in game only - user 2026-11-22, "remove the nextendo from the launcher")
+        extern bool menu_in_game(void);
+        if (menu_in_game()) {
+            {   // bros35's application id on Nextendo (they only answer applications registered with them)
+                static char id[sizeof g_settings.nextendo_app_id];
+                if (!opt_text_editing("App ID")) snprintf(id, sizeof id, "%s", g_settings.nextendo_app_id);
+                if (opt_text("App ID", id, sizeof id, "from nextendo.network/developers",
+                             "Nextendo only answers applications registered with it. Register bros35 on "
+                             "nextendo.network/developers (a public desktop application, redirect "
+                             "http://127.0.0.1/callback, permissions identity and game.matchmaking) and put the "
+                             "application's ID (its client_id) here.")) {
+                    char *p = id;
+                    while (*p == ' ') p++;
+                    snprintf(g_settings.nextendo_app_id, sizeof g_settings.nextendo_app_id, "%s", p);
+                    for (char *q = g_settings.nextendo_app_id; *q; q++)
+                        if ((unsigned char)*q <= ' ') { *q = 0; break; }
+                    settings_save();
+                    LOG("[settings] Nextendo app ID %s\n", g_settings.nextendo_app_id[0] ? "set" : "cleared");
+                }
             }
-        }
-        if (st == NX_SIGNED_IN) {
-            char v[100];
-            snprintf(v, sizeof v, "%s", user);
-            opt_action("Nextendo account", v, about.c_str(), true);
-            if (opt_action("Sign out", "", "Forget the sign-in: online modes need you to sign in again.")) nextendo_sign_out();
-        } else {
-            // Email sign-in only. The browser sign-in ("Sign in with Nextendo") can't finish on the Steam Deck in
-            // Game Mode - there's no browser to catch the http://127.0.0.1 redirect - and while it waited (up to five
-            // minutes) the sign-in sat in NX_SIGNING_IN, which disabled this button, so you couldn't sign in at all.
-            opt_text("Email", email, sizeof email, "your Nextendo account's email", about.c_str());
-            opt_text("Password", password, sizeof password, "", about.c_str(), ImGuiInputTextFlags_Password);
-            if (st == NX_SIGNING_IN || !email[0] || !password[0] || !tls_available()) opt_disable_next();
-            if (opt_action("Sign in with email", st == NX_SIGNING_IN ? msg : "", about.c_str())) {
-                nextendo_sign_in_async(email, password);
-                memset(password, 0, sizeof password);
+            if (st == NX_SIGNED_IN) {
+                char v[100];
+                snprintf(v, sizeof v, "%s", user);
+                opt_action("Nextendo account", v, about.c_str(), true);
+                if (opt_action("Sign out", "", "Forget the sign-in: online modes need you to sign in again."))
+                    nextendo_sign_out();
+            } else {
+                // Email sign-in only. The browser sign-in ("Sign in with Nextendo") can't finish on the Steam Deck
+                // in Game Mode - there's no browser to catch the http://127.0.0.1 redirect - and while it waited (up
+                // to five minutes) the sign-in sat in NX_SIGNING_IN, which disabled this button, so you couldn't sign
+                // in at all.
+                opt_text("Email", email, sizeof email, "your Nextendo account's email", about.c_str());
+                opt_text("Password", password, sizeof password, "", about.c_str(), ImGuiInputTextFlags_Password);
+                if (st == NX_SIGNING_IN || !email[0] || !password[0] || !tls_available()) opt_disable_next();
+                if (opt_action("Sign in with email", st == NX_SIGNING_IN ? msg : "", about.c_str())) {
+                    nextendo_sign_in_async(email, password);
+                    memset(password, 0, sizeof password);
+                }
             }
         }
         {   // a bros35 server to play on instead of Nextendo (bros35-server, docs/server.md)
             static char srv[sizeof g_settings.online_server];
             if (!opt_text_editing("bros35 server")) snprintf(srv, sizeof srv, "%s", g_settings.online_server);
-            if (opt_text("bros35 server", srv, sizeof srv, "host or host:port (blank: Nextendo)",
+            if (opt_text("bros35 server", srv, sizeof srv, "host or host:port",
                          "Play 35-Player Battle on a bros35 server instead of Nextendo Network - no Nextendo account "
                          "needed. Players there are matched together and bots fill the empty places. Enter its "
                          "address as host or host:port (port 42400 if left out). Blank: Nextendo Network or bot "
@@ -1037,7 +1047,7 @@ static void tab_mods(void) {
         "GameBanana and similar sites, and Atmosphere cheat files.\n\nTo add one, open the mods folder (below) and "
         "unpack the mod's archive into a folder of its own there. Its romfs or cheats folder can be right inside that "
         "folder, or where an archive for the Switch's SD card has it (atmosphere\\contents\\0100277011F1A000\\romfs); "
-        "bros35 finds it either way. Mods made for version 1.0.0 of Metroid Prime Remastered.";
+        "bros35 finds it either way. Mods made for version 1.0.2 of Super Mario Bros. 35.";
     int n = mods_count(), move_from = -1, move_to = -1;  // (a move: after the rows - the row keeps its id, and the cursor)
     if (!n) opt_action("No mods in the mods folder", "", how, false);
     for (int i = 0; i < n; i++) {
@@ -1088,7 +1098,7 @@ static void tab_mods(void) {
         char d[1100];
         snprintf(d, sizeof d,
                  "Draws image files from the mods folder in place of the game's own textures: texture packs made for "
-                 "Metroid Prime Remastered. Each file is named after the texture it replaces, the way Dump textures "
+                 "Super Mario Bros. 35. Each file is named after the texture it replaces, the way Dump textures "
                  "names them (tex_<size>_<name>), in any folders under mods. PNG, or DDS (BC1 to BC7: smaller and "
                  "faster for big packs); bigger than the original is fine. Packs for the GameCube or Wii game "
                  "(Dolphin's) don't fit Remastered's models.\n\nFrom the next start. Found: %d replacement texture%s.",
@@ -1602,8 +1612,10 @@ static void tabs_body(float scale, bool in_game, void (*prelaunch)(float)) {
     // (Mods, id 2: emulator mods and texture mods)
     static const char *names[] = {"Video", "Audio", "Mods", "", "", "Cheats", "Gameplay", "", "Controls", "Quit"};
     static const int order[] = {6, 0, 1, 8, 2, 5, 9};  // Gameplay, Video, Audio, Controls, Mods, Cheats, Quit
-    for (int i : order)  // (Quit: in game only - the start screen has its own QUIT)
-        if (i != 9 || !prelaunch) tabs[ntabs++] = {names[i], i, true};
+    // (Quit: in game only - the start screen has its own QUIT; Mods and Cheats: in game only too, user 2026-11-22:
+    // "remove the cheats from the launcher. remove the mods from the launcher")
+    for (int i : order)
+        if (in_game || (i != 9 && i != 2 && i != 5)) tabs[ntabs++] = {names[i], i, true};
     int cur = 0;  // g_tab / g_tab_request hold ids
     for (int i = 0; i < ntabs; i++) if (tabs[i].id == g_tab) cur = i;
     if (!tabs[cur].on) cur = 0;
@@ -1628,7 +1640,7 @@ static void tabs_body(float scale, bool in_game, void (*prelaunch)(float)) {
                          (ImGui::IsKeyPressed(ImGuiKey_GamepadDpadDown) || ImGui::IsKeyPressed(ImGuiKey_GamepadLStickDown) ||
                           ImGui::IsKeyPressed(ImGuiKey_DownArrow));
     opt_focus_first(down_from_tab);
-    // the tabs as the pause screens' buttons (style_init leaves ImGui's own tab shapes clear): cut-corner boxes drawn
+    // the tabs as the menu's buttons (style_init leaves ImGui's own tab shapes clear): rounded boxes drawn
     // under the labels - a second draw channel for the labels, the shapes put in the first as each tab is laid out
     ImDrawList *tdl = ImGui::GetWindowDrawList();
     ImDrawListSplitter tsplit;
@@ -1667,13 +1679,13 @@ static void tabs_body(float scale, bool in_game, void (*prelaunch)(float)) {
                 ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
                 a.x += 2 * scale, b.x -= 2 * scale, b.y -= 3 * scale;
                 bool hot = lit || ImGui::IsItemHovered();
-                float cut = (b.y - a.y) * 0.32f;
-                ImVec4 fill = open ? theme::mp_fill_hot : hot ? ImVec4(0.46f, 0.18f, 0.05f, 0.88f) : theme::mp_fill;
+                float rad = (b.y - a.y) * 0.32f;
+                ImVec4 fill = open ? theme::mp_fill_hot : hot ? ImVec4(0.66f, 0.13f, 0.09f, 0.90f) : theme::mp_fill;
                 if (!t.on) fill.w *= 0.45f;
                 tsplit.SetCurrentChannel(tdl, 0);
-                theme::chamfer_fill(tdl, a, b, cut, theme::u32(fill));
-                if (open || lit) theme::chamfer_glow(tdl, a, b, cut, theme::mp_bright, 2.0f * scale, scale, open ? 1 : 0.6f);
-                else theme::chamfer_line(tdl, a, b, cut, theme::u32(theme::mp_line, t.on ? 0.6f : 0.25f), 1.2f * scale);
+                theme::box_fill(tdl, a, b, rad, theme::u32(fill));
+                if (open || lit) theme::box_glow(tdl, a, b, rad, theme::mp_bright, 2.0f * scale, scale, open ? 1 : 0.6f);
+                else theme::box_line(tdl, a, b, rad, theme::u32(theme::mp_line, t.on ? 0.6f : 0.25f), 1.2f * scale);
                 tsplit.SetCurrentChannel(tdl, 1);
                 if (b.y > tab_bottom) tab_bottom = b.y;
             }
@@ -1754,20 +1766,20 @@ void menu_tabs_draw(float scale, ImFont *font, ImFont *font_big, bool in_game, v
     g_font = f0, g_font_big = f1;
 }
 
-// The settings window's look and header, here and on the start screen (launcher.mm), as the game's pause screens: a
-// dark panel with a dot grid, cut corners, a glowing orange frame and a fainter one inside it; the title in the middle
-// between two lines (as their "Inventory"), and a close X in the corner. Drawn into the current window (its background
+// The settings window's look and header, here and on the start screen (launcher.mm): a deep blue panel with a dot
+// grid, rounded corners, a glowing gold frame and a fainter one inside it; the title in the middle between two lines,
+// and a close X in the corner. Drawn into the current window (its background
 // left clear); true when the X was clicked.
 bool menu_window_header(float scale, ImFont *title_font) {
     ImDrawList *dl = ImGui::GetWindowDrawList();
     {
         ImVec2 a = ImGui::GetWindowPos(), b(a.x + ImGui::GetWindowWidth(), a.y + ImGui::GetWindowHeight());
-        float cut = 34 * scale, in = 9 * scale;
-        theme::chamfer_fill(dl, a, b, cut, theme::u32(theme::mp_bg));
+        float r = 26 * scale, in = 9 * scale;
+        theme::box_fill(dl, a, b, r, theme::u32(theme::mp_bg));
         theme::dot_grid(dl, ImVec2(a.x + in, a.y + in), ImVec2(b.x - in, b.y - in), 26 * scale, theme::u32(theme::mp_line, 0.07f));
-        theme::chamfer_glow(dl, a, b, cut, theme::mp_line, 2.5f * scale, scale, 1.4f);
-        theme::chamfer_line(dl, ImVec2(a.x + in, a.y + in), ImVec2(b.x - in, b.y - in), cut - in * 0.4f,
-                            theme::u32(theme::mp_line, 0.35f), 1.2f * scale);
+        theme::box_glow(dl, a, b, r, theme::mp_line, 3.0f * scale, scale, 1.4f);
+        theme::box_line(dl, ImVec2(a.x + in, a.y + in), ImVec2(b.x - in, b.y - in), r - in * 0.6f,
+                        theme::u32(theme::mp_line, 0.35f), 1.2f * scale);
     }
     ImGui::PushFont(title_font);
     {
@@ -1793,7 +1805,7 @@ bool menu_window_header(float scale, ImFont *title_font) {
     bool hot = ImGui::IsItemHovered() || ImGui::IsItemFocused();
     ImU32 col = hot ? theme::u32(theme::mp_bright) : theme::u32(theme::mp_line);
     float m = bx * 0.3f, t = (hot ? 3.0f : 2.4f) * scale * 1.5f;
-    if (hot) theme::chamfer_fill(dl, p, ImVec2(p.x + bx, p.y + bx), bx * 0.25f, theme::u32(theme::mp_fill_hot));
+    if (hot) theme::box_fill(dl, p, ImVec2(p.x + bx, p.y + bx), bx * 0.25f, theme::u32(theme::mp_fill_hot));
     dl->AddLine(ImVec2(p.x + m, p.y + m), ImVec2(p.x + bx - m, p.y + bx - m), col, t);
     dl->AddLine(ImVec2(p.x + bx - m, p.y + m), ImVec2(p.x + m, p.y + bx - m), col, t);
     return close;
@@ -1883,7 +1895,7 @@ void menu_render(void *cmd, uint32_t target_w, uint32_t target_h) {
         float w = fminf(io.DisplaySize.x * 0.9f, 1500 * scale), h = io.DisplaySize.y - 2 * 18 * scale;  // (all the height: a slim margin)
         ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
         ImGui::SetNextWindowSize(ImVec2(w, h), ImGuiCond_Always);
-        ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0, 0, 0, 0));  // (drawn below: the panel has cut corners)
+        ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0, 0, 0, 0));  // (drawn below: the panel has rounded corners)
         ImGui::Begin("##menu", NULL, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
         ImGui::PopStyleColor();
         ImFont *keep_big = g_font_big;  // (the window in the menu's font; header() uses g_font_big)

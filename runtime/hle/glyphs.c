@@ -428,13 +428,13 @@ int glyph_match(uint32_t w, uint32_t h, uint32_t format, uint32_t levels, const 
     return -1;
 }
 
-static const uint8_t *font(void) {  // Baloo 2 SemiBold (the menus' font, shipped with the game)
+static const uint8_t *font(void) {  // Rubik SemiBold (the menus' font, shipped with bros35)
     static uint8_t *data;
     static bool tried;
     if (tried) return data;
     tried = true;
     char path[1024];
-    if (!rt_resource("Baloo2-SemiBold.ttf", "third_party/fonts/Baloo2/Baloo2-SemiBold.ttf", path, sizeof path)) return NULL;
+    if (!rt_resource("Rubik-SemiBold.ttf", "third_party/fonts/Rubik/Rubik-SemiBold.ttf", path, sizeof path)) return NULL;
     FILE *f = fopen(path, "rb");
     if (!f) return NULL;
     fseek(f, 0, SEEK_END);

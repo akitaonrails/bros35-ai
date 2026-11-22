@@ -1,8 +1,9 @@
-// Start screen, shown before the game boots (user 2026-10-08, styled after Dusklight's launcher; Metroid Prime's look
-// since 2026-10-23 - theme.h): PLAY, SETTINGS, QUIT, game-files status at the lower left. Nothing of the game ships
-// with bros35: on first launch the user picks the folder with their own game files (v1.0.0), we check the main
+// Start screen, shown before the game boots (user 2026-10-08, styled after Dusklight's launcher; Super Mario Bros.'
+// look since 2026-11-22 - theme.h): PLAY, SETTINGS, QUIT, game-files status at the lower left. Nothing of the game
+// ships with bros35: on first launch the user picks the folder with their own game files (v1.0.2), we check the main
 // module's build id, copy the files and build the game's data image; PLAY stays disabled until that worked. The
-// background is the game's own movie of Tallon IV turning in space (from the user's files), on a loop.
+// background is a course drawn from shapes (scene_draw); the title and the menu are in Press Start 2P's NES-style
+// letters, the smaller text in Rubik (both shipped, OFL: third_party/fonts).
 //
 // Skipped with --play, LARECOMP_NO_LAUNCHER=1, or any scripted test run (LARECOMP_INPUT): tests boot straight in.
 // The in-game menu's "Quit to Start Screen" comes back here without leaving the process (runtime/main.c reboots the game).
@@ -26,9 +27,6 @@
 #include "imgui_impl_sdl3.h"
 
 extern "C" {
-#include <libavcodec/avcodec.h>
-#include <libavformat/avformat.h>
-#include <libswscale/swscale.h>
 #include "platform.h"
 #include "paths.h"
 #include "gamebuild.h"
@@ -187,8 +185,8 @@ static void set_failure(int k, const std::string &detail = "") {
         "Choose the folder that holds the game's extracted exefs and romfs folders.",
         "Game packages (NSP, XCI) can't be used: choose the folder that holds the game's extracted exefs and romfs "
         "folders.",
-        "Make sure there's about 16 GB free and try again.",
-        "bros35 needs version 1.0.0 of the game, without updates.",
+        "Make sure there's about 1 GB free and try again.",
+        "bros35 needs version 1.0.2 of the game: its exefs and romfs with the 1.0.2 update applied.",
         "Some of the game's files are missing. Extract the game's romfs again (in Ryujinx: right-click the game, "
         "Extract Data -> RomFS) and choose that folder.",
         "Make sure there's about 2 GB free and try again. If it keeps happening, report it on GitHub.",
@@ -196,7 +194,7 @@ static void set_failure(int k, const std::string &detail = "") {
         "The game's code is in its exefs folder (main, main.npdm), extracted apart from the romfs: in Ryujinx, "
         "right-click the game, Extract Data -> ExeFS. Put the exefs and romfs folders side by side and choose either "
         "one, or the folder holding both.",
-        "The game's data is in its romfs folder (with Worlds inside), extracted apart from the exefs: in Ryujinx, "
+        "The game's data is in its romfs folder (with Archive inside), extracted apart from the exefs: in Ryujinx, "
         "right-click the game, Extract Data -> RomFS. Put the exefs and romfs folders side by side and choose either "
         "one, or the folder holding both."};
     static_assert(sizeof head / sizeof *head == FAIL_COUNT && sizeof hint / sizeof *hint == FAIL_COUNT, "a line each");
@@ -208,7 +206,7 @@ static bool is_dir(const std::string &p) {
     return stat(p.c_str(), &st) == 0 && S_ISDIR(st.st_mode);
 }
 
-// exefs: the folder with main and main.npdm; romfs: the folder with Worlds (the game's data root). Found
+// exefs: the folder with main and main.npdm; romfs: the folder with Archive (the game's data root). Found
 // in the picked folder or a few levels below it (some folder layouts nest them). unusable: game packages there (NSP,
 // XCI, NSZ, XCZ, NCA), which bros35 doesn't read.
 static void find_game(const std::string &dir, int depth, std::string &exefs, std::string &romfs, bool &unusable) {
@@ -510,141 +508,159 @@ static void SDLCALL picked(void *, const char *const *files, int) {
     pthread_mutex_unlock(&g_lock);
 }
 
-// ------------------------------------------------------------------ background: the game's Tallon IV movie
-// Metroid Prime's movies sit in its UI archive (romfs/UI/MPR1/UIMP1.pak) as plain MP4s. The start screen plays the
-// one of Tallon IV turning in space (12.7 s, 1600 x 900) on a loop, muted, at 960 x 540 and its own 60 frames a second
-// (it sits under the shadow banners; at 30, every other frame, it stuttered: issues #18, #33). Found by its MP4 boxes and its size (about 16 MB), copied once to
-// cache/start_bg.mp4. (The red title-menu loop isn't stored that way.)
-static uint64_t g_bg;  // ImGui texture id (Vulkan descriptor set)
-#define BG_TEXID ((ImTextureID)g_bg)
-enum { BG_W = 960, BG_H = 540 };
-static int g_bg_w, g_bg_h;
-static struct {
-    AVFormatContext *fmt;
-    AVCodecContext *cc;
-    SwsContext *sws;
-    AVPacket *pkt;
-    AVFrame *fr;
-    int si;
-    double t0, shown;  // when the loop started (seconds), the frame time on screen
-    double frame;      // a frame's time (the stream's frame rate)
-    std::vector<uint8_t> rgba;
-} g_mv;
+// ------------------------------------------------------------------ background: a course, drawn
+// The start screen's backdrop is drawn here, from shapes (nothing of the game's art ships with bros35): an NES-blue sky
+// with clouds drifting by, hills and bushes, a row of floating blocks - the ? blocks' color cycling gold to brown and
+// back, now and then one bumping up a spinning coin - a pipe, and brick ground along the bottom, where the status and
+// version lines sit. Sizes follow the window's height (u: one block); a wider window shows more sky and ground.
+static const ImU32 SKY_TOP = IM_COL32(92, 148, 252, 255), SKY_LOW = IM_COL32(132, 182, 255, 255);
+static const ImU32 INK = IM_COL32(20, 14, 34, 255);  // (every shape's outline)
 
-// cache/start_bg.mp4, copied out of the UI archive the first time ("" if it isn't there)
-static std::string bg_movie_file(void) {
-    std::string out = std::string(rt_data_root()) + "/cache/start_bg.mp4";
-    struct stat st;
-    if (stat(out.c_str(), &st) == 0 && st.st_size > 1000000) return out;
-    std::vector<uint8_t> d;
-    FILE *f = fopen((g_root + "/romfs/UI/MPR1/UIMP1.pak").c_str(), "rb");
-    if (!f) return "";
-    fseek(f, 0, SEEK_END);
-    long n = ftell(f);
-    fseek(f, 0, SEEK_SET);
-    if (n > 0 && n < (512l << 20)) {
-        d.resize((size_t)n);
-        if (fread(d.data(), 1, d.size(), f) != d.size()) d.clear();
+static float scene_ground_y(ImVec2 ds) { return ds.y - ds.y * (104.0f / 720); }
+
+// The top half of an ellipse standing on y (a hill, a bush's puff), outlined
+static void dome(ImDrawList *dl, float cx, float y, float rx, float ry, ImU32 fill, float ol) {
+    ImVec2 pts[40];
+    for (int i = 0; i < 40; i++) {
+        float a = 3.14159265f * i / 39;
+        pts[i] = ImVec2(cx - cosf(a) * rx, y - sinf(a) * ry);
     }
-    fclose(f);
-    auto be32 = [&](size_t o) { return (uint32_t)d[o] << 24 | (uint32_t)d[o + 1] << 16 | (uint32_t)d[o + 2] << 8 | d[o + 3]; };
-    for (size_t i = 4; i + 8 <= d.size(); i++) {
-        if (memcmp(&d[i], "ftypisom", 8)) continue;
-        size_t start = i - 4, off = start;  // top-level boxes: ftyp, moov, mdat, free...
-        while (off + 8 <= d.size()) {
-            uint32_t sz = be32(off);
-            const char *ty = (const char *)&d[off + 4];
-            if (sz < 8 || (memcmp(ty, "ftyp", 4) && memcmp(ty, "moov", 4) && memcmp(ty, "mdat", 4) && memcmp(ty, "free", 4)))
-                break;
-            off += sz;
-        }
-        size_t len = off - start;
-        if (len > 15000000 && len < 18000000 && off <= d.size()) {  // (Tallon IV: 16.3 MB; the others differ a lot)
-            mkdir((std::string(rt_data_root()) + "/cache").c_str(), 0755);
-            FILE *o = fopen(out.c_str(), "wb");
-            bool ok = o && fwrite(&d[start], 1, len, o) == len;
-            if (o) fclose(o);
-            fprintf(stderr, "[launcher] background movie: %zu bytes at %#zx of UIMP1.pak%s\n", len, start, ok ? "" : " (not saved)");
-            return ok ? out : "";
-        }
-        i = off > i ? off - 1 : i;
-    }
-    fprintf(stderr, "[launcher] background movie not found in UIMP1.pak\n");
-    return "";
+    dl->AddConvexPolyFilled(pts, 40, fill);
+    if (ol > 0) dl->AddPolyline(pts, 40, INK, ImDrawFlags_None, ol);
 }
 
-static void bg_close(void) {
-    if (g_mv.sws) sws_freeContext(g_mv.sws);
-    if (g_mv.fr) av_frame_free(&g_mv.fr);
-    if (g_mv.pkt) av_packet_free(&g_mv.pkt);
-    if (g_mv.cc) avcodec_free_context(&g_mv.cc);
-    if (g_mv.fmt) avformat_close_input(&g_mv.fmt);
-    g_mv.sws = NULL;
-}
-
-static void load_background(void) {
-    bg_close();
-    std::string path = bg_movie_file();
-    if (path.empty() || avformat_open_input(&g_mv.fmt, path.c_str(), NULL, NULL) < 0) return;
-    g_mv.si = av_find_best_stream(g_mv.fmt, AVMEDIA_TYPE_VIDEO, -1, -1, NULL, 0);
-    const AVCodec *codec = g_mv.si >= 0 && avformat_find_stream_info(g_mv.fmt, NULL) >= 0
-                               ? avcodec_find_decoder(g_mv.fmt->streams[g_mv.si]->codecpar->codec_id) : NULL;
-    if (!codec) { bg_close(); return; }
-    g_mv.cc = avcodec_alloc_context3(codec);
-    avcodec_parameters_to_context(g_mv.cc, g_mv.fmt->streams[g_mv.si]->codecpar);
-    if (avcodec_open2(g_mv.cc, codec, NULL) != 0) { bg_close(); return; }
-    g_mv.pkt = av_packet_alloc();
-    g_mv.fr = av_frame_alloc();
-    g_mv.rgba.assign((size_t)BG_W * BG_H * 4, 0);
-    AVStream *st = g_mv.fmt->streams[g_mv.si];
-    double fps = av_q2d(st->avg_frame_rate) > 0 ? av_q2d(st->avg_frame_rate) : av_q2d(st->r_frame_rate);
-    g_mv.frame = 1.0 / (fps >= 10 && fps <= 120 ? fps : 30);
-    g_mv.t0 = SDL_GetTicksNS() / 1e9;
-    g_mv.shown = -1;
-}
-
-// One decoded frame into g_mv.rgba (false at the end)
-static bool bg_decode(double *t) {
-    AVStream *st = g_mv.fmt->streams[g_mv.si];
-    for (;;) {
-        if (avcodec_receive_frame(g_mv.cc, g_mv.fr) == 0) {
-            *t = g_mv.fr->best_effort_timestamp * av_q2d(st->time_base);
-            return true;
+// A cloud: puffs over a flat bottom, a light blue shade underneath, outlined (w: its width)
+static void cloud(ImDrawList *dl, float x, float y, float w, float ol) {
+    const float puffs[][3] = {{0.18f, 0.02f, 0.20f}, {0.42f, -0.14f, 0.27f}, {0.66f, -0.04f, 0.22f}, {0.84f, 0.06f, 0.16f}};
+    for (int pass = 0; pass < 3; pass++)  // outline, white, shade
+        for (const auto &p : puffs) {
+            ImVec2 c(x + p[0] * w, y + p[1] * w);
+            float r = p[2] * w;
+            if (pass == 0) dl->AddCircleFilled(c, r + ol, INK, 28);
+            else if (pass == 1) dl->AddCircleFilled(c, r, IM_COL32(255, 255, 255, 255), 28);
+            else dl->AddCircleFilled(ImVec2(c.x + r * 0.12f, c.y + r * 0.28f), r * 0.62f, IM_COL32(198, 226, 255, 255), 24);
         }
-        if (av_read_frame(g_mv.fmt, g_mv.pkt) < 0) return false;
-        if (g_mv.pkt->stream_index == g_mv.si) avcodec_send_packet(g_mv.cc, g_mv.pkt);
-        av_packet_unref(g_mv.pkt);
-    }
+    for (const auto &p : puffs)  // (the white over the shade's top again: the shade only shows low)
+        dl->AddCircleFilled(ImVec2(x + p[0] * w - p[2] * w * 0.12f, y + p[1] * w - p[2] * w * 0.18f), p[2] * w * 0.8f,
+                            IM_COL32(255, 255, 255, 255), 24);
 }
 
-// Each start-screen frame: the movie frame for now, at most the movie's frame rate (from the start at the end)
-static void bg_update(void) {
-    if (!g_mv.cc) return;
-    double now = SDL_GetTicksNS() / 1e9 - g_mv.t0, t = 0;
-    // (the next frame from half a frame before its time: at 60 Hz a frame's own time would fall on the refresh, and
-    // the timer's jitter held one and skipped the next now and then)
-    if (g_mv.shown >= 0 && now < g_mv.shown + g_mv.frame / 2) return;
-    bool got = false;
-    for (int guard = 0; guard < 8; guard++) {  // (catch up: skip frames older than now)
-        if (!bg_decode(&t)) {
-            av_seek_frame(g_mv.fmt, g_mv.si, 0, AVSEEK_FLAG_BACKWARD);
-            avcodec_flush_buffers(g_mv.cc);
-            g_mv.t0 = SDL_GetTicksNS() / 1e9, now = 0, g_mv.shown = -1;
-            continue;
-        }
-        got = true;
-        if (t >= now - g_mv.frame / 2) break;
+// A brick block (the ground's, the floating row's): mortar lines, a light top edge, outlined
+static void brick(ImDrawList *dl, ImVec2 a, float u, float ol) {
+    ImVec2 b(a.x + u, a.y + u);
+    dl->AddRectFilled(a, b, IM_COL32(200, 76, 12, 255));
+    dl->AddRectFilled(a, ImVec2(b.x, a.y + u * 0.08f), IM_COL32(252, 160, 108, 255));
+    ImU32 m = IM_COL32(60, 18, 4, 255);
+    float t = fmaxf(1.0f, u * 0.05f);
+    dl->AddLine(ImVec2(a.x, a.y + u * 0.5f), ImVec2(b.x, a.y + u * 0.5f), m, t);
+    dl->AddLine(ImVec2(a.x + u * 0.5f, a.y), ImVec2(a.x + u * 0.5f, a.y + u * 0.5f), m, t);
+    dl->AddLine(ImVec2(a.x + u * 0.25f, a.y + u * 0.5f), ImVec2(a.x + u * 0.25f, b.y), m, t);
+    dl->AddLine(ImVec2(a.x + u * 0.75f, a.y + u * 0.5f), ImVec2(a.x + u * 0.75f, b.y), m, t);
+    dl->AddRect(a, b, INK, 0, 0, ol);
+}
+
+// A ? block in its color of the moment (the game's cycle: gold, amber, brown, amber), rivets in the corners
+static void question_block(ImDrawList *dl, ImVec2 a, float u, float ol, ImFont *font, double t) {
+    static const ImU32 cyc[4] = {IM_COL32(252, 188, 60, 255), IM_COL32(228, 148, 40, 255), IM_COL32(172, 92, 20, 255),
+                                 IM_COL32(228, 148, 40, 255)};
+    int ph = (int)(fmod(t, 1.2) / 1.2 * 6);  // (gold half the time)
+    ImU32 fill = cyc[ph < 3 ? 0 : ph - 2];
+    ImVec2 b(a.x + u, a.y + u);
+    dl->AddRectFilled(a, b, fill, u * 0.08f);
+    dl->AddRectFilled(ImVec2(a.x + u * 0.06f, a.y + u * 0.06f), ImVec2(b.x - u * 0.06f, a.y + u * 0.13f),
+                      IM_COL32(255, 236, 170, 140));
+    float rv = u * 0.07f;
+    for (float fx : {0.14f, 0.86f})
+        for (float fy : {0.14f, 0.86f})
+            dl->AddRectFilled(ImVec2(a.x + u * fx - rv * 0.5f, a.y + u * fy - rv * 0.5f),
+                              ImVec2(a.x + u * fx + rv * 0.5f, a.y + u * fy + rv * 0.5f), IM_COL32(90, 40, 8, 255));
+    if (font) {
+        float fs = u * 0.62f;
+        ImVec2 qs = font->CalcTextSizeA(fs, FLT_MAX, 0, "?");
+        ImVec2 q(a.x + (u - qs.x) * 0.5f + u * 0.03f, a.y + (u - qs.y) * 0.5f + u * 0.04f);
+        dl->AddText(font, fs, ImVec2(q.x + u * 0.05f, q.y + u * 0.05f), IM_COL32(90, 40, 8, 255), "?");
+        dl->AddText(font, fs, q, IM_COL32(255, 244, 214, 255), "?");
     }
-    if (!got) return;
-    g_mv.shown = t;
-    g_mv.sws = sws_getCachedContext(g_mv.sws, g_mv.fr->width, g_mv.fr->height, (AVPixelFormat)g_mv.fr->format, BG_W, BG_H,
-                                    AV_PIX_FMT_RGBA, SWS_BILINEAR, NULL, NULL, NULL);
-    uint8_t *dst[1] = {g_mv.rgba.data()};
-    int dst_ls[1] = {BG_W * 4};
-    sws_scale(g_mv.sws, g_mv.fr->data, g_mv.fr->linesize, 0, g_mv.fr->height, dst, dst_ls);
-    if (!g_bg) g_bg = vk_imgui_texture_rgba(g_mv.rgba.data(), BG_W, BG_H);
-    else vk_imgui_texture_update(g_bg, g_mv.rgba.data(), BG_W, BG_H);
-    g_bg_w = BG_W, g_bg_h = BG_H;
+    dl->AddRect(a, b, INK, u * 0.08f, 0, ol);
+}
+
+// A coin seen turning (phase: 0..1 one turn), outlined
+static void coin(ImDrawList *dl, ImVec2 c, float r, float phase, float ol, float alpha = 1) {
+    float w = fabsf(cosf(phase * 6.2831853f));
+    float rx = fmaxf(r * 0.62f * w, r * 0.12f);
+    int a = (int)(255 * alpha);
+    dl->AddEllipseFilled(c, ImVec2(rx + ol, r + ol), IM_COL32(20, 14, 34, a));
+    dl->AddEllipseFilled(c, ImVec2(rx, r), IM_COL32(252, 196, 40, a));
+    if (w > 0.35f) dl->AddRectFilled(ImVec2(c.x - rx * 0.18f, c.y - r * 0.55f), ImVec2(c.x + rx * 0.18f, c.y + r * 0.55f),
+                                     IM_COL32(255, 244, 190, a));
+}
+
+// A pipe standing on y (w: its width, h: its height above y), with its lip and shine
+static void pipe(ImDrawList *dl, float cx, float y, float w, float h, float ol) {
+    ImU32 g = IM_COL32(64, 176, 40, 255), dk = IM_COL32(20, 100, 20, 255), lt = IM_COL32(176, 240, 120, 255);
+    float bw = w * 0.86f, lip = w * 0.42f;
+    ImVec2 a(cx - bw * 0.5f, y - h + lip), b(cx + bw * 0.5f, y);
+    dl->AddRectFilled(a, b, g);
+    dl->AddRectFilled(ImVec2(a.x + bw * 0.12f, a.y), ImVec2(a.x + bw * 0.24f, b.y), lt);
+    dl->AddRectFilled(ImVec2(b.x - bw * 0.2f, a.y), ImVec2(b.x - bw * 0.1f, b.y), dk);
+    dl->AddRect(a, b, INK, 0, 0, ol);
+    ImVec2 la(cx - w * 0.5f, y - h), lb(cx + w * 0.5f, y - h + lip);
+    dl->AddRectFilled(la, lb, g);
+    dl->AddRectFilled(ImVec2(la.x + w * 0.1f, la.y), ImVec2(la.x + w * 0.22f, lb.y), lt);
+    dl->AddRectFilled(ImVec2(lb.x - w * 0.18f, la.y), ImVec2(lb.x - w * 0.08f, lb.y), dk);
+    dl->AddRect(la, lb, INK, 0, 0, ol);
+}
+
+static void scene_draw(ImDrawList *dl, ImVec2 ds, ImFont *glyphs) {
+    double t = ImGui::GetTime();
+    float u = ds.y / 12.5f, ol = fmaxf(1.5f, ds.y / 360), gy = scene_ground_y(ds);
+    dl->AddRectFilledMultiColor(ImVec2(0, 0), ds, SKY_TOP, SKY_TOP, SKY_LOW, SKY_LOW);
+    // clouds drifting left at their own speeds, wrapping around
+    const float clouds[][3] = {{0.08f, 0.14f, 2.6f}, {0.46f, 0.08f, 3.4f}, {0.74f, 0.22f, 2.2f}, {0.30f, 0.30f, 1.8f},
+                               {0.92f, 0.06f, 2.9f}};
+    for (int i = 0; i < 5; i++) {
+        float w = clouds[i][2] * u, span = ds.x + w * 2;
+        float x = fmodf(clouds[i][0] * span - (float)t * u * (0.18f + 0.05f * i), span);
+        if (x < 0) x += span;
+        cloud(dl, x - w, clouds[i][1] * ds.y + u * 0.6f, w, ol);
+    }
+    // hills (a big one and a small one, again and again across), then bushes
+    for (float x = -0.05f * ds.x; x < ds.x + 6 * u; x += 13 * u) {
+        dome(dl, x + 2.5f * u, gy, 3.0f * u, 2.2f * u, IM_COL32(72, 168, 56, 255), ol);
+        dl->AddEllipseFilled(ImVec2(x + 2.0f * u, gy - 1.5f * u), ImVec2(u * 0.12f, u * 0.32f), IM_COL32(24, 96, 24, 255));
+        dl->AddEllipseFilled(ImVec2(x + 2.9f * u, gy - 1.6f * u), ImVec2(u * 0.12f, u * 0.32f), IM_COL32(24, 96, 24, 255));
+        dome(dl, x + 8.6f * u, gy, 1.8f * u, 1.2f * u, IM_COL32(88, 188, 64, 255), ol);
+    }
+    for (float x = 4.8f * u; x < ds.x + 4 * u; x += 11 * u)
+        for (int k = 0; k < 3; k++)
+            dome(dl, x + k * 0.75f * u, gy, 0.62f * u, (k == 1 ? 0.78f : 0.6f) * u, IM_COL32(120, 216, 72, 255), ol);
+    // the ground: two rows of bricks to the bottom
+    for (float y = gy; y < ds.y; y += u)
+        for (float x = 0; x < ds.x; x += u) brick(dl, ImVec2(x, y), u, ol);
+    // a pipe on the right
+    pipe(dl, ds.x - 3.2f * u, gy, 1.6f * u, 2.1f * u, ol);
+    // the floating row: ? brick ? brick ?, its ? blocks bumping up a coin in turn
+    float row_x = ds.x * 0.5f + fmaxf(0, ds.x - ds.y * 16 / 9) * 0.25f + 1.5f * u, row_y = gy - 4.2f * u;
+    const double bump_every = 2.6, bump_len = 0.28, coin_len = 0.75;
+    int turn = (int)(t / bump_every);
+    double since = t - turn * bump_every;
+    for (int i = 0; i < 5; i++) {
+        ImVec2 a(row_x + i * u, row_y);
+        if (i % 2) { brick(dl, a, u, ol); continue; }
+        int q = i / 2;  // (which ? block: 0..2)
+        bool mine = turn % 3 == q;
+        if (mine && since < coin_len) {  // its coin: up, spinning, fading
+            float f = (float)(since / coin_len);
+            float cy = row_y - u * 0.3f - u * 2.2f * sinf(f * 1.7f);
+            coin(dl, ImVec2(a.x + u * 0.5f, cy), u * 0.42f, f * 3, ol, f < 0.7f ? 1 : (1 - f) / 0.3f);
+        }
+        if (mine && since < bump_len) a.y -= u * 0.3f * sinf((float)(since / bump_len) * 3.14159265f);
+        question_block(dl, a, u, ol, glyphs, t);
+    }
+    // coins floating over the bricks, turning
+    for (int i = 0; i < 2; i++)
+        coin(dl, ImVec2(row_x + (i * 2 + 1.5f) * u, row_y - 1.1f * u + sinf((float)t * 2 + i) * u * 0.08f), u * 0.36f,
+             (float)fmod(t * 0.9 + i * 0.5, 1.0), ol);
 }
 
 // ------------------------------------------------------------------ screen
@@ -652,7 +668,7 @@ static ImFont *g_font_title, *g_font_menu, *g_font_small;
 enum Page { MAIN, SETTINGS, SETUP };  // SETTINGS: the in-game menu's tabs (runtime/ui/menu.mm)
 static int g_refocus = MAIN;  // back on the main page: select the item of the page we came from (controllers)
 
-// A big menu line: cyan + a marker when focused / hovered (keyboard, gamepad or mouse), grey when disabled
+// A big menu line: gold + a turning coin when focused / hovered (keyboard, gamepad or mouse), gray when disabled
 static bool g_menu_small;  // sub pages: buttons in the small font
 void menu_tabs_draw(float scale, ImFont *font, ImFont *font_big, bool in_game, void (*prelaunch)(float));  // menu.mm
 bool menu_window_header(float scale, ImFont *title_font);  // menu.mm
@@ -756,11 +772,23 @@ static void update_popup(float s) {
     ImGui::EndPopup();
 }
 
-// Start-screen text: a soft drop shadow, then the text with a top-to-bottom colour gradient (top == bottom: flat)
+// Start-screen text, as the game's own: a dark drop down and right (drop), a dark outline all around (o), then the
+// text (o, drop 0: plain)
+static void outlined_text(ImDrawList *dl, ImFont *font, float size, ImVec2 p, ImU32 col, const char *t, float o,
+                          float drop, int alpha = 255) {
+    ImU32 ink = (INK & 0x00FFFFFF) | (ImU32)alpha << 24;
+    if (drop > 0) dl->AddText(font, size, ImVec2(p.x + drop, p.y + drop), ink, t);
+    if (o > 0)
+        for (int dx = -1; dx <= 1; dx++)
+            for (int dy = -1; dy <= 1; dy++)
+                if (dx || dy) dl->AddText(font, size, ImVec2(p.x + dx * o, p.y + dy * o), ink, t);
+    dl->AddText(font, size, p, col, t);
+}
+
+// The same with a top-to-bottom color gradient on the text (top == bottom: flat); o: the outline (0: none)
 static void text_fx(ImDrawList *dl, ImFont *font, float size, ImVec2 p, ImU32 top, ImU32 bottom, const char *t,
-                    float shadow) {
-    if (shadow > 0)
-        for (float d : {shadow, shadow * 0.5f}) dl->AddText(font, size, ImVec2(p.x + d, p.y + d), IM_COL32(0, 6, 14, 130), t);
+                    float o) {
+    outlined_text(dl, font, size, p, 0, t, o, o * 1.6f);  // (the drop and the outline; the text itself below)
     int v0 = dl->VtxBuffer.Size;
     dl->AddText(font, size, p, top, t);
     if (top == bottom) return;
@@ -774,14 +802,13 @@ static void text_fx(ImDrawList *dl, ImFont *font, float size, ImVec2 p, ImU32 to
     }
 }
 
-// Text with extra space between the letters (the title's REMASTERED / RECOMPILED), shadowed; returns its width
+// Text with extra space between the letters (the title's RECOMPILED), outlined (o); returns its width
 static float text_spaced(ImDrawList *dl, ImFont *font, float size, ImVec2 p, ImU32 col, const char *t, float spacing,
-                         float shadow) {
+                         float o) {
     float x = p.x;
     for (const char *c = t; *c; c++) {
         char ch[2] = {*c, 0};
-        if (shadow > 0) dl->AddText(font, size, ImVec2(x + shadow, p.y + shadow), IM_COL32(0, 6, 14, 150), ch);
-        dl->AddText(font, size, ImVec2(x, p.y), col, ch);
+        outlined_text(dl, font, size, ImVec2(x, p.y), col, ch, o, o * 1.6f);
         x += font->CalcTextSizeA(size, FLT_MAX, 0, ch).x + (c[1] ? spacing : 0);
     }
     return x - p.x;
@@ -797,44 +824,33 @@ static bool menu_item(const char *label, bool enabled, bool *hovered = NULL, con
     ImGui::PushID(label, split ? split : label + strlen(label));
     ImVec2 sz = ImGui::CalcTextSize(label);
     // (EnableNav: otherwise an InvisibleButton can't be reached with the d-pad / arrow keys - ImGui 1.91)
-    ImGui::PushStyleColor(ImGuiCol_NavCursor, ImVec4(0, 0, 0, 0));  // (the hover band shows the selection, no box)
+    ImGui::PushStyleColor(ImGuiCol_NavCursor, ImVec4(0, 0, 0, 0));  // (the coin shows the selection, no box)
     bool clicked = ImGui::InvisibleButton("##b", ImVec2(sz.x + 40, sz.y + 6), ImGuiButtonFlags_EnableNav);
     ImGui::PopStyleColor();
     bool hot = ImGui::IsItemFocused() || ImGui::IsItemHovered();
     ImGui::PopID();
     if (hovered) *hovered = hot;
-    ImU32 col = !enabled ? IM_COL32(150, 165, 180, 140) : hot ? theme::u32(theme::accent) : IM_COL32(236, 244, 250, 255);
+    ImU32 col = !enabled ? IM_COL32(176, 184, 210, 255) : hot ? theme::u32(theme::accent) : IM_COL32(255, 255, 255, 255);
     ImDrawList *dl = ImGui::GetWindowDrawList();
-    if (hot && enabled) {  // a shadow band behind the item (like the version corner's), feathered, with a visor-cyan glow
-        float x0 = ImGui::GetWindowPos().x, x1 = at.x + sz.x * 0.75f, x2 = at.x + sz.x + sz.y * 3.5f;
-        float f = sz.y * 0.22f, y0 = at.y - f * 0.4f, y1 = y0 + f, y3 = at.y + sz.y + f * 0.2f, y2 = y3 - f;
-        ImU32 c = IM_COL32(0, 8, 18, 160), g = theme::u32(theme::accent, 0.13f), n = IM_COL32(0, 8, 18, 0), ng = theme::u32(theme::accent, 0);
-        for (int pass = 0; pass < 2; pass++) {  // dark band, then the glow over it
-            ImU32 a = pass ? g : c, z = pass ? ng : n;
-            dl->AddRectFilledMultiColor(ImVec2(x0, y1), ImVec2(x1, y2), a, a, a, a);
-            dl->AddRectFilledMultiColor(ImVec2(x1, y1), ImVec2(x2, y2), a, z, z, a);
-            dl->AddRectFilledMultiColor(ImVec2(x0, y0), ImVec2(x1, y1), z, z, a, a);  // (feathered top / bottom)
-            dl->AddRectFilledMultiColor(ImVec2(x1, y0), ImVec2(x2, y1), z, z, z, a);
-            dl->AddRectFilledMultiColor(ImVec2(x0, y2), ImVec2(x1, y3), a, a, z, z);
-            dl->AddRectFilledMultiColor(ImVec2(x1, y2), ImVec2(x2, y3), a, z, z, z);
-        }
-        // the HUD's chevron left of the item
-        float cx = at.x - sz.y * 0.42f, cy = at.y + sz.y * 0.52f, ch = sz.y * 0.17f;
-        dl->AddTriangleFilled(ImVec2(cx - ch * 0.8f, cy - ch), ImVec2(cx + ch * 0.6f, cy), ImVec2(cx - ch * 0.8f, cy + ch),
-                              theme::u32(theme::accent));
+    if (hot && enabled) {  // the selected item: a coin turning left of it, the item riding up a little
+        float r = sz.y * 0.42f, ph = (float)fmod(ImGui::GetTime() * 0.8, 1.0);
+        coin(dl, ImVec2(at.x - sz.y * 0.9f, at.y + sz.y * 0.48f), r, ph, fmaxf(1.5f, sz.y * 0.07f));
+        at.y -= sz.y * 0.06f * (0.5f + 0.5f * sinf((float)ImGui::GetTime() * 5));
     }
-    ImU32 col_b = hot && enabled ? IM_COL32(150, 235, 255, 255) : col;
+    // (outlined like the title, NES-style: readable over the sky and the bricks)
+    float o = enabled ? sz.y * 0.075f : sz.y * 0.05f;
+    ImU32 col_b = hot && enabled ? IM_COL32(255, 160, 20, 255) : col;
     if (split && enabled) {
         std::string head(label, split - label);
-        text_fx(dl, ImGui::GetFont(), ImGui::GetFontSize(), at, col, col_b, head.c_str(), sz.y * 0.05f);
+        text_fx(dl, ImGui::GetFont(), ImGui::GetFontSize(), at, col, col_b, head.c_str(), o);
         std::string mid = split_end ? std::string(split, split_end - split) : std::string(split);
         ImVec2 p2(at.x + ImGui::CalcTextSize(label, split).x, at.y);
-        text_fx(dl, ImGui::GetFont(), ImGui::GetFontSize(), p2, col2, col2, mid.c_str(), sz.y * 0.05f);
+        text_fx(dl, ImGui::GetFont(), ImGui::GetFontSize(), p2, col2, col2, mid.c_str(), o);
         if (split_end)
             text_fx(dl, ImGui::GetFont(), ImGui::GetFontSize(), ImVec2(at.x + ImGui::CalcTextSize(label, split_end).x, at.y),
-                    col, col, split_end, sz.y * 0.05f);
+                    col, col, split_end, o);
     } else
-        text_fx(dl, ImGui::GetFont(), ImGui::GetFontSize(), at, col, col_b, label, enabled ? sz.y * 0.05f : 0);
+        text_fx(dl, ImGui::GetFont(), ImGui::GetFontSize(), at, col, col_b, label, o);
     if (g_menu_gap >= 0) ImGui::Dummy(ImVec2(0, sz.y * g_menu_gap));  // line spacing
     else ImGui::SetCursorPosY(ImGui::GetCursorPosY() + sz.y * g_menu_gap);  // (tighter than the font's line height)
     ImGui::EndDisabled();
@@ -1184,9 +1200,9 @@ static void prelaunch_tab(float sc) {
     ImGui::Spacing();
     heading("About");
     ImGui::PushTextWrapPos(0);
-    ImGui::Text("bros35 %s - Metroid Prime Remastered, recompiled to run natively on this computer.",
+    ImGui::Text("bros35 %s - Super Mario Bros. 35, recompiled to run natively on this computer.",
                 tag_label(LARECOMP_VERSION).c_str());
-    ImGui::TextDisabled("Built from your own copy of the game (Nintendo Switch, v1.0.0); nothing of the game is included.");
+    ImGui::TextDisabled("Built from your own copy of the game (Nintendo Switch, v1.0.2); nothing of the game is included.");
     ImGui::PopTextWrapPos();
 }
 
@@ -1239,19 +1255,25 @@ extern "C" void launcher_run(const char *root) {
     // fonts belong to this context: back here via "Quit to Start Screen" (in-place reboot) the previous run's are gone with
     // its context, so load them again (a stale pointer here aborted in PushFont - user, 0.1 RC)
     g_font_small = g_font_menu = g_font_title = NULL;
-    // Baloo 2 SemiBold (OFL, shipped: third_party/fonts/Baloo2) - rounded, game-like; it runs small, hence the sizes
-    char baloo[1024];
-    std::string own = rt_resource("Baloo2-SemiBold.ttf", "third_party/fonts/Baloo2/Baloo2-SemiBold.ttf", baloo, sizeof baloo) ? baloo : "";
-    const char *fonts[] = {getenv("LARECOMP_LAUNCHER_FONT") ? getenv("LARECOMP_LAUNCHER_FONT") : "",  // (test)
-                           own.c_str(), "/System/Library/Fonts/Avenir Next.ttc",
-                           "/System/Library/Fonts/Helvetica.ttc", "C:/Windows/Fonts/segoeui.ttf"};
+    // shipped (OFL, third_party/fonts): Press Start 2P, the NES's pixel letters, for the title and the menu; Rubik
+    // SemiBold for the smaller text (the first font added: ImGui's default here). Sizes for ~2x (FontGlobalScale).
+    char pixel[1024], rows[1024];
+    std::string px = rt_resource("PressStart2P-Regular.ttf", "third_party/fonts/PressStart2P/PressStart2P-Regular.ttf",
+                                 pixel, sizeof pixel) ? pixel : "";
+    std::string rb = rt_resource("Rubik-SemiBold.ttf", "third_party/fonts/Rubik/Rubik-SemiBold.ttf", rows, sizeof rows)
+                         ? rows : "";
+    if (const char *f = getenv("LARECOMP_LAUNCHER_FONT")) rb = f;  // (test) another face for the small text
+    const char *sys[] = {"/System/Library/Fonts/Avenir Next.ttc", "/System/Library/Fonts/Helvetica.ttc",
+                         "C:/Windows/Fonts/segoeui.ttf"};
+    std::string fallback;
+    for (const char *p : sys) if (fallback.empty() && file_exists(p)) fallback = p;
     static const ImWchar ranges[] = {0x20, 0xFF, 0x2039, 0x203A, 0x2192, 0x2192, 0x2713, 0x2713, 0x25B8, 0x25B8, 0};  // + ‹ › → ✓ ▸
-    for (const char *p : fonts) {
-        if (g_font_menu || !*p || !file_exists(p)) continue;
-        bool b2 = p == own.c_str() || getenv("LARECOMP_LAUNCHER_FONT");
-        g_font_small = io.Fonts->AddFontFromFileTTF(p, 30 * (b2 ? 1.75f : 1), NULL, ranges);
-        g_font_menu = io.Fonts->AddFontFromFileTTF(p, 52 * (b2 ? 1.85f : 1), NULL, ranges);
-        g_font_title = io.Fonts->AddFontFromFileTTF(p, 92 * (b2 ? 2.3f : 1), NULL, ranges);
+    const std::string &small = !rb.empty() && file_exists(rb) ? rb : fallback;
+    const std::string &big = !px.empty() && file_exists(px) ? px : small;
+    if (!small.empty()) {
+        g_font_small = io.Fonts->AddFontFromFileTTF(small.c_str(), 40, NULL, ranges);
+        g_font_menu = io.Fonts->AddFontFromFileTTF(big.c_str(), big == px ? 52 : 70, NULL, ranges);
+        g_font_title = io.Fonts->AddFontFromFileTTF(big.c_str(), big == px ? 112 : 150, NULL, ranges);
     }
     if (!g_font_menu) g_font_small = g_font_menu = g_font_title = io.Fonts->AddFontDefault();
     ImGuiStyle &st = ImGui::GetStyle();
@@ -1276,7 +1298,7 @@ extern "C" void launcher_run(const char *root) {
         fprintf(stderr, "[launcher] removed the old game data image (romfs.bin)\n");
     bool was_package = remove_package_setup();
     std::string incomplete, status = check_game_files(g_root, &incomplete);
-    if (status.empty()) load_background(), rt_note_copy();
+    if (status.empty()) rt_note_copy();
     Page page = status.empty() ? MAIN : SETUP;
     if (was_package && !status.empty())
         set_job("Game packages can't be used anymore", true, "bros35 takes the game's extracted exefs and romfs "
@@ -1333,7 +1355,7 @@ extern "C" void launcher_run(const char *root) {
         bool ok = rt_remove_game_files(g_root.c_str());
         status = check_game_files(g_root);
         fprintf(stderr, "[launcher] delete %.1f GB: %s -> %s\n", gb, ok ? "ok" : "refused", status.c_str());
-        if (!status.empty()) { bg_close(); g_bg = 0; page = SETUP; }
+        if (!status.empty()) page = SETUP;
     }
     while (!play) {
         menu_apply_window_requests(win);  // (the Video tab's Fullscreen)
@@ -1341,7 +1363,7 @@ extern "C" void launcher_run(const char *root) {
         if (g_files_deleted) {  // (Settings > Prelaunch deleted them)
             g_files_deleted = false;
             status = check_game_files(g_root);
-            if (!status.empty()) { bg_close(); g_bg = 0; bind_capture_cancel(); settings_save(); page = SETUP; }
+            if (!status.empty()) { bind_capture_cancel(); settings_save(); page = SETUP; }
         }
         SDL_Event e;
         input_gamecube_update();  // (the GameCube layout for a GameCube controller here too: its Controls page)
@@ -1360,7 +1382,7 @@ extern "C" void launcher_run(const char *root) {
         static bool was_busy;
         if (was_busy && !busy) {
             status = check_game_files(g_root);
-            if (status.empty()) { load_background(); page = MAIN; }
+            if (status.empty()) page = MAIN;
         }
         was_busy = busy;
 
@@ -1433,29 +1455,7 @@ extern "C" void launcher_run(const char *root) {
             float s = ds.y / 720.0f;  // layout scale (fonts are built for ~2x)
             ImGui::GetIO().FontGlobalScale = s * 0.5f;
             ImDrawList *bg = ImGui::GetBackgroundDrawList();
-            bg_update();
-            if (g_bg) {  // cover the window, keep the aspect
-                float ia = (float)g_bg_w / g_bg_h, wa = ds.x / ds.y;
-                ImVec2 uv0(0, 0), uv1(1, 1);
-                if (wa > ia) { float v = ia / wa; uv0.y = (1 - v) / 2; uv1.y = 1 - uv0.y; }
-                else { float u = wa / ia; uv0.x = (1 - u) / 2; uv1.x = 1 - uv0.x; }
-                bg->AddImage(BG_TEXID, ImVec2(0, 0), ds, uv0, uv1);
-            } else {
-                bg->AddRectFilledMultiColor(ImVec2(0, 0), ds, IM_COL32(4, 12, 24, 255), IM_COL32(10, 30, 48, 255),
-                                            IM_COL32(4, 10, 18, 255), IM_COL32(0, 2, 6, 255));
-            }
-            {  // a shadow banner fading in from the left behind the menu, and one from the right behind the version
-                const float stops[][2] = {{0.0f, 225}, {0.3f, 215}, {0.44f, 165}, {0.55f, 95}, {0.64f, 35}, {0.74f, 0}};
-                for (int i = 0; i + 1 < (int)(sizeof stops / sizeof stops[0]); i++) {
-                    ImU32 a = IM_COL32(0, 6, 14, (int)stops[i][1]), b = IM_COL32(0, 6, 14, (int)stops[i + 1][1]);
-                    bg->AddRectFilledMultiColor(ImVec2(ds.x * stops[i][0], 0), ImVec2(ds.x * stops[i + 1][0], ds.y), a, b, b, a);
-                }
-                float y0 = ds.y - 190 * s, y1 = ds.y - 135 * s, y2 = ds.y - 40 * s, y3 = ds.y, x0r = ds.x * 0.5f;
-                ImU32 c0 = IM_COL32(0, 6, 14, 0), c1 = IM_COL32(0, 6, 14, 235);
-                bg->AddRectFilledMultiColor(ImVec2(x0r, y0), ImVec2(ds.x, y1), c0, c0, c1, c0);  // (feathered top)
-                bg->AddRectFilledMultiColor(ImVec2(x0r, y1), ImVec2(ds.x, y2), c0, c1, c1, c0);
-                bg->AddRectFilledMultiColor(ImVec2(x0r, y2), ImVec2(ds.x, y3), c0, c1, c0, c0);  // (feathered bottom)
-            }
+            scene_draw(bg, ds, g_font_menu);  // (the course behind it all)
 
             ImGui::SetNextWindowPos(ImVec2(0, 0));
             ImGui::SetNextWindowSize(ds);
@@ -1468,25 +1468,30 @@ extern "C" void launcher_run(const char *root) {
             ImGui::SetCursorPos(ImVec2(x0, 120 * s));
             ImGui::PushFont(g_font_title);
             if (page == MAIN) {  // (not behind the Settings / Game Files windows)
-                // METROID PRIME in brushed silver, REMASTERED in Samus's orange under it, a cyan rule, RECOMPILED in
-                // the visor's cyan
+                // BROS 35 in the NES letters, each its own color (red, gold, green, blue), outlined over a dark drop,
+                // riding a gentle wave; RECOMPILED in white, spaced out, under it
                 ImDrawList *dl = ImGui::GetWindowDrawList();
                 ImFont *f = ImGui::GetFont();
-                float fs = ImGui::GetFontSize() * 0.92f;
-                const char *t = "METROID PRIME";
+                float fs = ImGui::GetFontSize();
+                const char *t = "BROS 35";
+                static const ImU32 cols[] = {IM_COL32(229, 37, 33, 255), IM_COL32(252, 196, 0, 255),
+                                             IM_COL32(72, 184, 56, 255), IM_COL32(24, 160, 232, 255)};
                 ImVec2 p = ImGui::GetCursorScreenPos();
-                text_fx(dl, f, fs, p, IM_COL32(255, 255, 255, 255), IM_COL32(150, 172, 196, 255), t, 3 * s);
+                float x = p.x, o = fs * 0.045f, tm = (float)ImGui::GetTime();
+                int ci = 0;
+                for (const char *c = t; *c; c++) {
+                    char ch[2] = {*c, 0};
+                    if (*c != ' ') {
+                        float y = p.y + sinf(tm * 2.2f - (float)(c - t) * 0.6f) * fs * 0.04f;
+                        outlined_text(dl, f, fs, ImVec2(x, y), cols[ci++ % 4], ch, o, fs * 0.11f);
+                    }
+                    x += f->CalcTextSizeA(fs, FLT_MAX, 0, ch).x * (*c == ' ' ? 0.5f : 1);  // (a half space before 35)
+                }
                 ImVec2 tsz = f->CalcTextSizeA(fs, FLT_MAX, 0, t);
-                float sub = fs * 0.36f, y = p.y + tsz.y * 0.86f;
-                float wr = text_spaced(dl, f, sub, ImVec2(p.x + 4 * s, y), theme::u32(theme::heading), "REMASTERED", sub * 0.42f,
-                                       1.5f * s);
-                float ry = y + sub * 1.25f;
-                dl->AddRectFilledMultiColor(ImVec2(p.x + 4 * s, ry), ImVec2(p.x + 4 * s + fmaxf(wr, tsz.x * 0.62f), ry + 2 * s),
-                                            theme::u32(theme::accent, 0.9f), theme::u32(theme::accent, 0.0f),
-                                            theme::u32(theme::accent, 0.0f), theme::u32(theme::accent, 0.9f));
-                text_spaced(dl, f, sub * 0.62f, ImVec2(p.x + 4 * s, ry + 8 * s), theme::u32(theme::accent), "RECOMPILED",
-                            sub * 0.5f, 1.0f * s);
-                ImGui::Dummy(ImVec2(tsz.x, ry + 8 * s + sub - p.y));
+                float sub = fs * 0.22f, y = p.y + tsz.y + fs * 0.3f;
+                text_spaced(dl, f, sub, ImVec2(p.x + o, y), IM_COL32(255, 255, 255, 255), "RECOMPILED", sub * 0.38f,
+                            sub * 0.09f);
+                ImGui::Dummy(ImVec2(tsz.x, y + sub - p.y));
             }
             ImGui::PopFont();
             ImGui::SetCursorPos(ImVec2(x0, 285 * s));
@@ -1508,7 +1513,7 @@ extern "C" void launcher_run(const char *root) {
                     float h = ImGui::CalcTextSize("A").y, sp = ImGui::GetStyle().ItemSpacing.y;
                     ImGui::PopFont();
                     auto pitch = [&](float gap) { return h + 6 + gap * h + (gap >= 0 ? 2 : 1) * sp; };
-                    g_menu_gap = -0.18f;
+                    g_menu_gap = 0.42f;
                     int above = upd_s == UPD_AVAILABLE && (!status.empty() || busy) ? 4 : 3;
                     ImGui::SetCursorPosY(285 * s + 3 * pitch(0.35f) - above * pitch(g_menu_gap));
                 }
@@ -1605,12 +1610,20 @@ extern "C" void launcher_run(const char *root) {
                                                           ImGui::GetWindowPos().y + ds.y), IM_COL32(0, 0, 0, 110));
                 ImVec2 wp = ImGui::GetWindowPos();
                 ImGui::SetCursorScreenPos(ImVec2(wp.x + (ds.x - w) * 0.5f, wp.y + (ds.y - h) * 0.5f));
-                ImGui::PushStyleColor(ImGuiCol_ChildBg, theme::panel);
-                ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 14 * sc);
+                ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0, 0, 0, 0));  // (drawn: as Settings' window)
                 ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(28 * sc, 24 * sc));
                 ImGui::BeginChild("##setup", ImVec2(w, h), ImGuiChildFlags_AlwaysUseWindowPadding, ImGuiWindowFlags_NavFlattened);
-                ImGui::PopStyleVar(2);
+                ImGui::PopStyleVar();
                 ImGui::PopStyleColor();
+                {   // the deep blue panel with its dot grid and glowing gold frame (menu.mm menu_window_header's)
+                    ImDrawList *dl = ImGui::GetWindowDrawList();
+                    ImVec2 a = ImGui::GetWindowPos(), b(a.x + w, a.y + h);
+                    float r = 26 * sc, in = 9 * sc;
+                    theme::box_fill(dl, a, b, r, theme::u32(theme::mp_bg));
+                    theme::dot_grid(dl, ImVec2(a.x + in, a.y + in), ImVec2(b.x - in, b.y - in), 26 * sc,
+                                    theme::u32(theme::mp_line, 0.07f));
+                    theme::box_glow(dl, a, b, r, theme::mp_line, 3.0f * sc, sc, 1.4f);
+                }
                 ImGui::PushFont(g_font_small);
                 ImGui::PushFont(g_font_menu);
                 ImGui::TextColored(theme::heading, "Game Files");
@@ -1652,8 +1665,8 @@ extern "C" void launcher_run(const char *root) {
                     dl->AddLine(ImVec2(x, cy), ImVec2(x + u * 0.35f, cy + u * 0.35f), g, fs * 0.11f);
                     dl->AddLine(ImVec2(x + u * 0.35f, cy + u * 0.35f), ImVec2(x + u, cy - u * 0.4f), g, fs * 0.11f);
                 };
-                std::string src_d = "The folder with your own game folders (exefs/romfs) of Metroid Prime Remastered for "
-                                    "Nintendo Switch, version 1.0.0. The game isn't included with bros35.";
+                std::string src_d = "The folder with your own game folders (exefs/romfs) of Super Mario Bros. 35 for "
+                                    "Nintendo Switch, version 1.0.2. The game isn't included with bros35.";
                 if (!src.empty()) src_d += "\n\nChosen: " + src;
                 // the step that's running / its result, under the rows and in the Set up row's explanation
                 const std::string &job_line = job;
@@ -1717,7 +1730,6 @@ extern "C" void launcher_run(const char *root) {
                             if (ok) set_job("Game files deleted.");
                             else set_job("Couldn't delete the game files", true, "They aren't in bros35's data folder, "
                                          "so they were left alone.");
-                            if (!status.empty()) bg_close(), g_bg = 0;
                             g_confirm_delete = false, files_gb = -1;
                         }
                         if (opt_action("Cancel", "", "Keeps the game files.", true)) g_confirm_delete = false;
@@ -1767,44 +1779,42 @@ extern "C" void launcher_run(const char *root) {
             // status (lower left) and version (lower right) - not under the Settings / Game Files windows
             if (page == MAIN) {
             ImGui::PushFont(g_font_small);
-            ImGui::SetCursorPos(ImVec2(x0, ds.y - 118 * s));
-            if (status.empty()) {
-                {  // a drawn check mark (the Switch font has no ✓)
-                    ImVec2 p = ImGui::GetCursorScreenPos();
-                    float u = ImGui::GetTextLineHeight();
-                    ImU32 g = IM_COL32(140, 230, 140, 255);
-                    ImGui::GetWindowDrawList()->AddLine(ImVec2(p.x + u * 0.1f, p.y + u * 0.55f), ImVec2(p.x + u * 0.35f, p.y + u * 0.8f), g, u * 0.12f);
-                    ImGui::GetWindowDrawList()->AddLine(ImVec2(p.x + u * 0.35f, p.y + u * 0.8f), ImVec2(p.x + u * 0.85f, p.y + u * 0.2f), g, u * 0.12f);
-                    ImGui::SetCursorPosX(x0 + u * 1.3f);
-                }
-                ImGui::TextColored(theme::good, "Game files ready.");
-                ImGui::SetCursorPosX(x0);
-                ImGui::TextColored(ImVec4(0.62f, 0.80f, 0.95f, 1), "Nintendo Switch  \xc2\xb7  v1.0.0");
-            } else {
-                ImGui::TextColored(theme::warn, "!  %s", busy ? "Setting up the game files..." : status.c_str());
-                ImGui::SetCursorPosX(x0);
-                ImGui::TextDisabled("Set up the game files to play.");
-            }
-            if (const char *f = getenv("LARECOMP_LAUNCHER_FONT")) {  // (test) which typeface this window shows
-                const char *b = strrchr(f, '/');
-                ImGui::GetWindowDrawList()->AddText(ImVec2(ImGui::GetWindowPos().x + 20 * s, ImGui::GetWindowPos().y + 16 * s),
-                                                    IM_COL32(255, 255, 255, 255), b ? b + 1 : f);
-            }
-            {  // bros35 and the build (lower right), on the shadow banner from the right
+            {  // on the bricks: the game files' status (lower left), bros35's version (lower right), outlined
                 ImDrawList *dl = ImGui::GetWindowDrawList();
                 ImFont *font = ImGui::GetFont();
-                float fs = ImGui::GetFontSize(), right = ImGui::GetWindowPos().x + ds.x - 60 * s;
-                auto text = [&](ImVec2 p, float size, ImU32 col, const char *t) {
-                    for (float d : {2.5f, 1.5f, 0.8f}) dl->AddText(font, size, ImVec2(p.x + d * s, p.y + d * s), IM_COL32(0, 6, 14, 150), t);
-                    dl->AddText(font, size, p, col, t);
-                };
+                ImVec2 wp = ImGui::GetWindowPos();
+                float fs = ImGui::GetFontSize(), o = fmaxf(1.5f, fs * 0.08f), lh = fs * 1.2f;
+                float y = wp.y + scene_ground_y(ds) + (ds.y - scene_ground_y(ds) - 2 * lh) * 0.5f, x = wp.x + x0;
+                if (status.empty()) {
+                    // a drawn check mark (the fonts have no ✓), outlined like the text
+                    float u = fs, cx = x + u * 0.1f;
+                    ImVec2 c0(cx, y + u * 0.55f), c1(cx + u * 0.3f, y + u * 0.82f), c2(cx + u * 0.8f, y + u * 0.18f);
+                    for (int pass = 0; pass < 2; pass++) {
+                        ImU32 c = pass ? theme::u32(theme::good) : INK;
+                        float w = u * 0.14f + (pass ? 0 : 2 * o);
+                        dl->AddLine(c0, c1, c, w), dl->AddLine(c1, c2, c, w);
+                    }
+                    outlined_text(dl, font, fs, ImVec2(x + u * 1.15f, y), theme::u32(theme::good), "Game files ready.", o, o);
+                    outlined_text(dl, font, fs, ImVec2(x, y + lh), IM_COL32(255, 236, 200, 255),
+                                  "Nintendo Switch  \xc2\xb7  v1.0.2", o, o);
+                } else {
+                    std::string l = std::string("!  ") + (busy ? "Setting up the game files..." : status.c_str());
+                    outlined_text(dl, font, fs, ImVec2(x, y), theme::u32(theme::warn), l.c_str(), o, o);
+                    outlined_text(dl, font, fs, ImVec2(x, y + lh), IM_COL32(255, 236, 200, 255),
+                                  "Set up the game files to play.", o, o);
+                }
+                if (const char *f = getenv("LARECOMP_LAUNCHER_FONT")) {  // (test) which typeface this window shows
+                    const char *b = strrchr(f, '/');
+                    outlined_text(dl, font, fs, ImVec2(wp.x + 20 * s, wp.y + 16 * s), IM_COL32(255, 255, 255, 255),
+                                  b ? b + 1 : f, o, o);
+                }
+                float right = wp.x + ds.x - 48 * s;
                 std::string ver = tag_label(LARECOMP_VERSION);
-                float vs = fs * 1.4f, y = ImGui::GetWindowPos().y + ds.y - 134 * s;
-                ImVec2 vsz = font->CalcTextSizeA(vs, FLT_MAX, 0, ver.c_str());
-                text(ImVec2(right - vsz.x, y), vs, IM_COL32(255, 255, 255, 255), ver.c_str());
+                ImVec2 vsz = font->CalcTextSizeA(fs, FLT_MAX, 0, ver.c_str());
+                outlined_text(dl, font, fs, ImVec2(right - vsz.x, y), IM_COL32(255, 255, 255, 255), ver.c_str(), o, o);
                 const char *name = "bros35";
                 ImVec2 nsz = font->CalcTextSizeA(fs, FLT_MAX, 0, name);
-                text(ImVec2(right - nsz.x, y + vsz.y + 2 * s), fs, theme::u32(theme::accent), name);
+                outlined_text(dl, font, fs, ImVec2(right - nsz.x, y + lh), theme::u32(theme::accent), name, o, o);
             }
             ImGui::PopFont();
             }
@@ -1866,11 +1876,9 @@ extern "C" void launcher_run(const char *root) {
     }
     // play: hand the window to the game
     settings_save();
-    bg_close();
     vk_imgui_backend_shutdown();
     ImGui_ImplSDL3_Shutdown();
     ImGui::DestroyContext(ctx);
     ImGui::SetCurrentContext(prev_ctx);
-    g_bg = 0;
     g_start_screen = 0;
 }

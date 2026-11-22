@@ -90,9 +90,7 @@ typedef struct {
                          // 0 off): walking straight in the Classic scheme, where sideways turns (issue #59)
     bool movie_audio;
     bool show_fps;
-    int frame_rate;      // frames per second: 60 (the Switch's), 90 or 120 (the simulation too) or 30 (two 60 Hz steps a
-                         // frame)
-                         // (runtime/hle/game.c); LARECOMP_FPS overrides it
+    int frame_rate;      // kept in bros35.ini, not used: the game runs at 60 (runtime/hle/game.c game_frame_rate)
     bool vsync;          // no tearing (runtime/nvn/vulkan/device.c present_mode)
     bool preload_shaders;  // the start screen builds every shader recorded so far before PLAY (runtime/nvn/vulkan/exec.c
                            // vk_preload_start): nothing seen before pops in when it's first drawn in a session
@@ -153,6 +151,8 @@ typedef struct {
     bool check_updates;  // the start screen asks GitHub for a newer release (runtime/update.c; Settings > Prelaunch)
     char nextendo_app_id[96];  // bros35's application id on Nextendo Network (nextendo.network/developers): every
                                // request to its account API names it (runtime/net/nextendo.c)
+    int enemies;      // the courses' enemies (runtime/hle/enemies.h): ENEMIES_NORMAL, ENEMIES_PARTY or one kind each -
+                      // in Course Practice and bot matches; battles against other players keep the courses' own
     int bot_matches;  // 35-Player Battle against 34 bots (runtime/net/localnex.c): BOTS_AUTO (when signed out, or
                       // nobody else is playing on Nextendo), BOTS_ALWAYS, BOTS_NEVER
     char online_server[128];  // host[:port] of a bros35 server (bros35-server, docs/server.md) to play on instead of

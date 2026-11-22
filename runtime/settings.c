@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "glyphs.h"
+#include "hle/enemies.h"
 #include "hle.h"
 #include "input_bind.h"
 
@@ -319,6 +320,7 @@ void settings_load(void) {
         }
         else if (!strcmp(key, "menu_tip_seen")) g_settings.menu_tip_seen = atoi(val) != 0, tip_key = true;
         else if (!strcmp(key, "check_updates")) g_settings.check_updates = atoi(val) != 0;
+        else if (!strcmp(key, "enemies")) g_settings.enemies = enemy_mode_from_key(val);
         else if (!strcmp(key, "bot_matches"))
             g_settings.bot_matches = !strcmp(val, "always") ? BOTS_ALWAYS : !strcmp(val, "never") ? BOTS_NEVER : BOTS_AUTO;
         else if (!strcmp(key, "nextendo_app_id")) {
@@ -456,6 +458,7 @@ static void write_settings(void *o) {
     put(o, "check_updates = %d\n", g_settings.check_updates);
     put(o, "player_name = %s\n", g_settings.player_name);
     put(o, "nextendo_app_id = %s\n", g_settings.nextendo_app_id);
+    put(o, "enemies = %s\n", enemy_mode_key(g_settings.enemies));
     put(o, "bot_matches = %s\n", g_settings.bot_matches == BOTS_ALWAYS ? "always" : g_settings.bot_matches == BOTS_NEVER ? "never" : "auto");
     put(o, "online_server = %s\n", g_settings.online_server);
     bind_settings_save(put, o);
