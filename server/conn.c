@@ -51,7 +51,8 @@ static void *writer_thread(void *arg) {
         c->queued -= m->n;
         pthread_mutex_unlock(&c->lk);
         bool ok = send_all(c->s, m->d, m->n);
-        c->out_bytes += m->n, c->out_msgs++;
+        c->out_bytes += m->n;
+        c->out_msgs++;
         free(m);
         pthread_mutex_lock(&c->lk);
         if (!ok) { c->broken = true; break; }
