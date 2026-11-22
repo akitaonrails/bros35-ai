@@ -789,11 +789,11 @@ static bool resolve_cached(const char *name, Resolved *c) {
     return c->ip[0] != 0;
 }
 
-// ---------------------------------------------------------------- a self-hosted server (docs/selfhost-server.md)
-#define CUSTOM_SERVER_DEFAULT_PORT HOST_NEX_PORT  // a host binds HOST_NEX_PORT, so that is the joiner's default
+// ---------------------------------------------------------------- a bros35 server (bros35-server, docs/server.md)
+#define CUSTOM_SERVER_DEFAULT_PORT SERVER_DEFAULT_PORT
 
-// joining a self-hosted server: a server is configured and we are not ourselves hosting (host overrides join)
-bool custom_server_active(void) { return !g_settings.host_online && g_settings.online_server[0] != 0; }
+// playing on a bros35 server: one is set (Settings.online_server)
+bool custom_server_active(void) { return g_settings.online_server[0] != 0; }
 
 // host and port from Settings.online_server ("host" or "host:port"); port defaults to CUSTOM_SERVER_DEFAULT_PORT
 static void custom_server_parts(char *host, size_t hn, uint16_t *port) {
@@ -831,14 +831,14 @@ bool custom_server_map_connect(uint32_t ip_net, uint16_t port, uint32_t *real_ip
     uint16_t hp;
     custom_server_parts(host, sizeof host, &hp);
     uint32_t cip = custom_server_ip();
-    // The host advertises its game server and relay as 10.53.53.1 / 10.53.53.2 in the station and relay URLs (the same
-    // addresses the in-process bot server uses). Send those to the configured host: the NEX / secure server on its
-    // port, the relay on the next one (localnex.h HOST_RELAY_PORT = HOST_NEX_PORT + 1). All plain (no TLS).
+    // The server advertises its game server and relay as 10.53.53.1 / 10.53.53.2 in the station and relay URLs (the
+    // same addresses the in-process bot server uses). Send those to the configured server: the NEX / secure server on
+    // its port, the relay on the next one. All plain (no TLS).
     if (ip_net == LOCAL_NEX_IP && cip) { *real_ip = cip; *real_port = htons(hp); return true; }
     if (ip_net == LOCAL_RELAY_IP && cip) { *real_ip = cip; *real_port = htons((uint16_t)(hp + 1)); return true; }
-    if (cip && ip_net == cip) {  // the initial game-server name resolved straight to the host (nextendo_redirect)
+    if (cip && ip_net == cip) {  // the initial game-server name resolved straight to the server (nextendo_redirect)
         *real_ip = cip;
-        *real_port = ntohs(port) == 443 ? htons(hp) : port;  // :443 websocket -> the host's port
+        *real_port = ntohs(port) == 443 ? htons(hp) : port;  // :443 websocket -> the server's port
         return true;
     }
     return false;
@@ -846,7 +846,7 @@ bool custom_server_map_connect(uint32_t ip_net, uint16_t port, uint32_t *real_ip
 
 bool nextendo_redirect(const char *host, char *ip, size_t n) {
     if (!nextendo_is_online_name(host)) return false;
-    if (custom_server_active()) {  // a self-hosted server: the game's online names all go to it
+    if (custom_server_active()) {  // a bros35 server: the game's online names all go to it
         uint32_t cip = custom_server_ip();
         if (cip) inet_ntop(AF_INET, &cip, ip, (socklen_t)n);
         else snprintf(ip, n, "0.0.0.0");

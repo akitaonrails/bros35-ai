@@ -11,6 +11,7 @@
 
 #include "../hle.h"
 #include "../ipc.h"
+#include "../net/localnex.h"
 #include "../net/nextendo.h"
 #include "../net/nexwire.h"
 #include "../net/tls.h"
@@ -54,6 +55,7 @@ typedef struct {
     int *ctx_count;
     uint64_t sent, received;
     NexTrace *trace;  // (LARECOMP_NEX_TRACE=<folder>: the calls on this connection, logged and saved there)
+    RelayTap *tap;    // (a bros35 server's relay: where the game's frames end, for bros35's own)
 } Conn;
 
 typedef struct { uint32_t version; int connections; } Ctx;
@@ -126,6 +128,7 @@ static void conn_close(Service *s) {
     }
     if (c->sock) net_sock_put(c->sock);
     if (c->trace) nex_trace_free(c->trace), free(c->trace);
+    free(c->tap);
     if (c->ctx_count) (*c->ctx_count)--;
     free(c);
     s->state = NULL;
@@ -178,6 +181,18 @@ static int plain_io(Conn *c, bool write, void *buf, int len, uint32_t *res) {
         if (!again) { *res = R_RESET; return -1; }
         if (c->io_mode == 2) { *res = R_WOULD_BLOCK; return -1; }
         net_sock_wait(c->sock, write, -1);
+    }
+}
+// After the game's bytes to a bros35 server's relay: bros35's own frames, when some are due (runtime/net/bots.c).
+// Sent whole, or the stream would break: they are small, and a socket that takes none of them in 2 s is broken.
+static void relay_extra(Conn *c, const void *sent, int n) {
+    if (!c->tap && !(c->tap = calloc(1, sizeof *c->tap))) return;
+    uint8_t out[700];
+    size_t k = bots_relay_sent(c->tap, sent, (size_t)n, out, sizeof out), at = 0;
+    for (int tries = 0; at < k && tries < 20;) {
+        int r = (int)send((int)net_sock_handle(c->sock), (const char *)out + at, (int)(k - at), 0);
+        if (r > 0) at += (size_t)r;
+        else tries++, net_sock_wait(c->sock, true, 100);
     }
 }
 static int op_read(SSL *s, void *b, int n) { return SSL_read(s, b, n); }
@@ -306,6 +321,8 @@ static void connection(Service *s, IpcReq *req, IpcResp *resp) {
                                         : run(c, req->cmd == 10 ? op_read : op_write, (void *)(uintptr_t)b->addr, len, false, &res);
         if (n < 0) resp->result = res;
         else {
+            if (req->cmd == 11 && n > 0 && net_sock_plain(c->sock) && net_sock_relay(c->sock))
+                relay_extra(c, (const void *)(uintptr_t)b->addr, n);
             OUT(int32_t, 0) = n, resp_size(resp, 4);
             if (req->cmd == 10) c->received += (uint64_t)n;
             else c->sent += (uint64_t)n;

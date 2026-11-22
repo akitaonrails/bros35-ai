@@ -813,28 +813,23 @@ static void tab_gameplay(void) {
                 memset(password, 0, sizeof password);
             }
         }
-        {   // a self-hosted server to join instead of Nextendo (docs/selfhost-server.md)
+        {   // a bros35 server to play on instead of Nextendo (bros35-server, docs/server.md)
             static char srv[sizeof g_settings.online_server];
-            if (!opt_text_editing("Self-hosted server")) snprintf(srv, sizeof srv, "%s", g_settings.online_server);
-            if (opt_text("Self-hosted server", srv, sizeof srv, "host or host:port (blank: Nextendo)",
-                         "Join a friend's self-hosted bros35 server instead of Nextendo Network - no Nextendo account "
-                         "needed (the server accepts any login). Enter its address as host or host:port. Blank: use "
-                         "Nextendo Network or bot matches as usual.")) {
+            if (!opt_text_editing("bros35 server")) snprintf(srv, sizeof srv, "%s", g_settings.online_server);
+            if (opt_text("bros35 server", srv, sizeof srv, "host or host:port (blank: Nextendo)",
+                         "Play 35-Player Battle on a bros35 server instead of Nextendo Network - no Nextendo account "
+                         "needed. Players there are matched together and bots fill the empty places. Enter its "
+                         "address as host or host:port (port 42400 if left out). Blank: Nextendo Network or bot "
+                         "matches as usual.")) {
                 char *p = srv;
                 while (*p == ' ') p++;
                 snprintf(g_settings.online_server, sizeof g_settings.online_server, "%s", p);
                 for (char *q = g_settings.online_server; *q; q++)
                     if ((unsigned char)*q <= ' ') { *q = 0; break; }
                 settings_save();
-                LOG("[settings] self-hosted server %s\n", g_settings.online_server[0] ? "set" : "cleared");
+                LOG("[settings] bros35 server %s\n", g_settings.online_server[0] ? "set" : "cleared");
             }
         }
-        if (opt_toggle("Host a server", &g_settings.host_online, false,
-                       "Host a bros35 server on this PC for friends to join (bots fill the empty slots). Turn it on, "
-                       "then start a 35-Player Battle; friends put this PC's address (shown in bros35.log as "
-                       "\"hosting a server: ...\") in their Self-hosted server. For internet play, forward ports "
-                       "42400-42401 to this PC. Overrides Self-hosted server above."))
-            settings_save();
         static const char *const bot_names[] = {"Auto", "Always", "Never"};
         if (opt_choice("Bot matches", &g_settings.bot_matches, bot_names, 3, BOTS_AUTO,
                        "35-Player Battle against 34 bots, played on this PC (no internet needed).\n\nAuto: when you "

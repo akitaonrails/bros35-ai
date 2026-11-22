@@ -182,6 +182,10 @@ endif
 GAMELIB_ID := $(shell (cat $(GAMELIB_SRCS); echo '$(GENFLAGS)') | (shasum -a 256 2>/dev/null || sha256sum) | cut -c1-16)
 
 RT_OBJ   := $(patsubst runtime/%.c,$(B)/rt/%.o,$(RT_SRC))
+# bros35-server's core (server/, docs/server.md), also inside the game: its bot matches play on it
+# (runtime/net/localnex.c)
+SRV_SRC  := $(filter-out server/main.c,$(wildcard server/*.c))
+SRV_OBJ  := $(patsubst server/%.c,$(B)/srv/%.o,$(SRV_SRC))
 RTFLAGS  := -O2 -g -fno-strict-aliasing -Wall -Wno-unused-function -Iruntime -Iruntime/nvn $(DEPINC) $(OSFLAGS) $(WINDOWFLAG)
 CXXFLAGS := -O2 -g -std=c++17 -I$(IMGUI) -I$(IMGUI)/backends -Iruntime -Iruntime/nvn $(DEPINC) $(WINDOWFLAG)
 
@@ -204,6 +208,11 @@ $(B)/rt/gamebuild.o: RTFLAGS += -DGAMELIB_ID='"$(GAMELIB_ID)"' -DGAMELIB_CFLAGS=
 $(B)/rt/%.o: runtime/%.c $(RT_HDRS)
 	@mkdir -p $(dir $@)
 	$(CC) $(RTFLAGS) -c $< -o $@
+
+$(B)/srv/%.o: server/%.c $(wildcard server/*.h) runtime/net/nexwire.h
+	@mkdir -p $(dir $@)
+	$(CC) -O2 -g -std=gnu11 -Wall -Wextra $(OSFLAGS) -c $< -o $@
+$(B)/rt/net/localnex.o: server/server.h
 
 # SMAA (third_party/smaa, MIT): the reference shader as a C string for runtime/nvn/smaa_data.c (both backends build
 # their passes from it); the non-ASCII bytes in its comments become '?', and its CRLF line ends plain LF (a CR left in
@@ -236,7 +245,7 @@ endif
 # linked to a temp file, then renamed over: a copy of the game still running keeps its (old) file - relinking in
 # place gets running copies killed by macOS (code signature of the changed pages). The temp file keeps the real name
 # (in a folder of its own): on Windows the import library records the name the game code library loads it by.
-$(EXE): $(RT_OBJ) $(BACKEND_OBJ) $(UI_OBJ) $(IMGUI_OBJ)
+$(EXE): $(RT_OBJ) $(SRV_OBJ) $(BACKEND_OBJ) $(UI_OBJ) $(IMGUI_OBJ)
 	@mkdir -p $(dir $@)link
 	$(CXX) -o $(dir $@)link/$(notdir $@) $^ $(LDFLAGS)
 	mv -f $(dir $@)link/$(notdir $@) $@
@@ -270,7 +279,7 @@ gen:
 gen-objs: $(GEN_OBJ)
 
 # Runtime objects only (no generated code, no link): quick compile check
-runtime-objs: $(RT_OBJ) $(BACKEND_OBJ) $(UI_OBJ)
+runtime-objs: $(RT_OBJ) $(SRV_OBJ) $(BACKEND_OBJ) $(UI_OBJ)
 
 $(B)/rt/platform/windows_rc.o: runtime/platform/windows.rc docs/icon/icon.ico runtime/platform/windows.manifest
 	@mkdir -p $(dir $@)
@@ -367,4 +376,15 @@ appimages:
 	tools/linux/appimage.sh x86_64
 	tools/linux/appimage.sh aarch64
 
-.PHONY: dmg all gen gen-helper gen-objs runtime-objs deps deps-windows app dist appimage appimages
+# bros35-server: the online server players' games can play on (docs/server.md). Plain C with no libraries besides
+# the system's, so it also builds on its own anywhere: cc -O2 -std=gnu11 -DNEXWIRE_CODEC_ONLY server/*.c
+# runtime/net/nexwire.c -lpthread -lm (Windows: -lws2_32 -lbcrypt).
+SERVER_SRC := $(wildcard server/*.c) runtime/net/nexwire.c
+SERVER_EXE := $(B)/server/bros35-server$(if $(filter windows,$(PLATFORM)),.exe)
+SERVER_LIBS := $(if $(filter windows,$(PLATFORM)),-static -lws2_32 -lbcrypt,-lpthread -lm)
+server: $(SERVER_EXE)
+$(SERVER_EXE): $(SERVER_SRC) $(wildcard server/*.h) runtime/net/nexwire.h
+	@mkdir -p $(dir $@)
+	$(CC) -O2 -g -std=gnu11 -Wall -Wextra -DNEXWIRE_CODEC_ONLY $(SERVER_SRC) -o $@ $(SERVER_LIBS)
+
+.PHONY: dmg all gen gen-helper gen-objs runtime-objs deps deps-windows app dist appimage appimages server

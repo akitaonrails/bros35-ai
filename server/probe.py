@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-# Phase 2 check: connect to a hosting bros35's NEX server (plain WebSocket, no TLS), do the PRUDP SYN/CONNECT
-# handshake, and report whether the host's real server answers. Proves the host binds to the network and serves
-# remote joiners. Usage: hostprobe.py <host> <port>
+# Is a bros35-server reachable? Connects to its game server (plain WebSocket, no TLS), does the PRUDP SYN/CONNECT
+# handshake the game does, and says whether it answered - from another network, this checks the server's port
+# forwarding (docs/server.md). Usage: probe.py <server address> [port, default 42400]
 import hashlib, hmac, os, socket, struct, sys
 
-host, port = sys.argv[1], int(sys.argv[2])
+host, port = sys.argv[1], int(sys.argv[2]) if len(sys.argv) > 2 else 42400
 s = socket.create_connection((host, port), timeout=8)
 key = __import__("base64").b64encode(os.urandom(16)).decode()
 s.sendall((f"GET / HTTP/1.1\r\nHost: {host}\r\nUpgrade: websocket\r\nConnection: upgrade\r\n"
@@ -13,7 +13,7 @@ buf = b""
 while b"\r\n\r\n" not in buf:
     d = s.recv(4096)
     if not d:
-        print("FAIL: host closed during WebSocket upgrade"); sys.exit(1)
+        print("FAIL: the server closed the connection during the WebSocket upgrade"); sys.exit(1)
     buf += d
 head = buf.split(b"\r\n")[0]
 print("upgrade:", head.decode(errors="replace"))
@@ -62,7 +62,7 @@ d = ws_recv()
 t, f, o = parse(d)
 if t != 0 or not (f & 0x001):
     print(f"FAIL: expected SYN-ACK, got type {t} flags {hex(f)}"); sys.exit(1)
-print("SYN-ACK received from host's NEX server")
+print("SYN-ACK received from the game server")
 srv = o[o.index(b"\x01\x10") + 2:][:16] if b"\x01\x10" in o else b"\x00" * 16
 k = hashlib.md5(b"0a69c592").digest()
 lite = hmac.new(k, k + srv, "md5").digest()
@@ -70,7 +70,7 @@ ws_send(prudp(1, 0x006, 1, opts=b"\x00\x04" + struct.pack("<I", 5) + b"\x80\x10"
 d = ws_recv()
 t, f, o = parse(d)
 if t == 1 and (f & 0x001):
-    print("CONNECT-ACK received -> PASS: host accepts remote joiners and completes the PRUDP handshake")
+    print("CONNECT-ACK received -> PASS: the server is reachable and answers as the game expects")
     sys.exit(0)
 print(f"partial: got type {t} flags {hex(f)} after CONNECT")
 sys.exit(2)
