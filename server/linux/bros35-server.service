@@ -1,0 +1,43 @@
+# bros35-server as a systemd service (docs/server.md, "On Linux as a service"): installed by server/linux/install.sh.
+# It runs as its own unprivileged user, sandboxed; its recorded runs are in /var/lib/bros35-server, its log in the
+# journal (journalctl -u bros35-server).
+[Unit]
+Description=bros35-server (35-Player Battle for bros35)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=bros35
+Group=bros35
+ExecStart=/opt/bros35-server/bros35-server --no-log-files --ghosts /var/lib/bros35-server/ghosts
+Restart=on-failure
+RestartSec=5
+StateDirectory=bros35-server
+# (the sandbox: it needs its two ports, /dev/urandom and its state folder, nothing else)
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictAddressFamilies=AF_INET AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+# (its own limits: a few thousand connections' threads at most)
+LimitNOFILE=4096
+TasksMax=4096
+MemoryMax=768M
+
+[Install]
+WantedBy=multi-user.target

@@ -12,6 +12,7 @@ static void usage(void) {
            "  --ghosts DIR      where the players' recorded runs are kept, which bots replay (default: ghosts/\n"
            "                    next to this program)\n"
            "  --no-ghosts       no recorded runs: bots wait at the start of their courses\n"
+           "  --no-log-files    log to the console only, not logs/ (under systemd: the journal keeps it)\n"
            "  --selftest        check the built-in cryptography and exit\n"
            "  --version         print the version and exit\n\n"
            "Players set their game's F1 > Gameplay > Online > bros35 server to this computer's address (and the\n"
@@ -29,7 +30,7 @@ static int arg_int(int argc, char **argv, int *i, int lo, int hi) {
 }
 
 int main(int argc, char **argv) {
-    bool ghosts = true;
+    bool ghosts = true, log_files = true;
     for (int i = 1; i < argc; i++) {
         const char *a = argv[i];
         if (!strcmp(a, "--port")) g_cfg.port = arg_int(argc, argv, &i, 1, 65534);
@@ -38,6 +39,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(a, "--max-players")) g_cfg.max_players = arg_int(argc, argv, &i, 1, MAX_PLAYERS);
         else if (!strcmp(a, "--ghosts") && i + 1 < argc) snprintf(g_cfg.ghost_dir, sizeof g_cfg.ghost_dir, "%s", argv[++i]);
         else if (!strcmp(a, "--no-ghosts")) ghosts = false;
+        else if (!strcmp(a, "--no-log-files")) log_files = false;
         // (tests)
         else if (!strcmp(a, "--bots-fast")) g_cfg.bots_fast = true;
         else if (!strcmp(a, "--bots-idle")) g_cfg.bots_idle = true;
@@ -61,7 +63,7 @@ int main(int argc, char **argv) {
 #ifndef _WIN32
     signal(SIGPIPE, SIG_IGN);
 #endif
-    log_open();
+    if (log_files) log_open();
     LOG("[server] bros35-server %s (built %s)\n", SRV_VERSION, __DATE__);
     if (!srv_start()) return 1;
     for (;;) sleep_ms(60000);

@@ -23,6 +23,7 @@ build/server/bros35-server           # listens on TCP 42400 (game server) and 42
 | `--max-players N` | 34 | real players in one match (1 to 34; the 35th place is the server's own) |
 | `--ghosts DIR` | `ghosts/` next to the program | where the players' recorded runs are kept |
 | `--no-ghosts` | | no recorded runs: the bots wait at the start of their courses |
+| `--no-log-files` | | log to the console only, not `logs/` (under systemd, the journal keeps it) |
 | `--selftest` | | checks the built-in cryptography against published test vectors |
 
 Tests only: `--bots-fast` (every bot is out within half a minute), `--bots-idle` (bots only stand in),
@@ -30,14 +31,36 @@ Tests only: `--bots-fast` (every bot is out within half a minute), `--bots-idle`
 `--course0 N` (the match's first course, world × 4 + stage − 5).
 
 On a Linux machine without the rest of the build:
-`cc -O2 -std=gnu11 -DNEXWIRE_CODEC_ONLY server/*.c runtime/net/nexwire.c -lpthread -lm -o bros35-server`. Nothing
-in it is specific to x86, so a Raspberry Pi (64-bit Raspberry Pi OS) should do; that hasn't been tried yet.
+`cc -O2 -std=gnu11 -DNEXWIRE_CODEC_ONLY server/*.c runtime/net/nexwire.c -lpthread -lm -o bros35-server` (about 20 s
+on a Raspberry Pi 4).
 
 For players outside your network, open (port-forward) **TCP 42400 and 42401** to the server. To check from outside:
 `python3 server/probe.py <address> [port]` does the game's first handshake and says whether the server answered.
 
 Logs: `logs/` next to the program. Each run writes one file, the newest 10 are kept, and a new file starts past
 64 MB. Recorded runs: one file per player per match, about 2 KB a minute of play, the newest 300 kept.
+
+### On Linux as a service
+
+`server/linux/install.sh` sets it up as a systemd service (tested on a Raspberry Pi 4 with 64-bit Ubuntu): copy
+`server/` and `runtime/net/nexwire.c/.h`, build with the `cc` line above, then
+
+```
+sudo sh server/linux/install.sh ./bros35-server 192.168.1.0/24   # the network let in (ufw); "any": everyone
+```
+
+It runs as its own `bros35` user, sandboxed (`server/linux/bros35-server.service`), from `/opt/bros35-server`, with
+its recorded runs in `/var/lib/bros35-server` and its log in the journal (`journalctl -u bros35-server -f`). The user
+who ran the script may replace the program and restart the service without a password:
+
+```
+cp bros35-server /opt/bros35-server/bros35-server.new && mv -f /opt/bros35-server/bros35-server.new /opt/bros35-server/bros35-server
+sudo systemctl restart bros35-server
+```
+
+To remove it: `sudo systemctl disable --now bros35-server`, then delete `/etc/systemd/system/bros35-server.service`,
+`/etc/sudoers.d/bros35-server`, `/opt/bros35-server` and `/var/lib/bros35-server`, `sudo userdel bros35`, and the ufw
+rule (`sudo ufw status numbered`, `sudo ufw delete <number>`).
 
 ### Traffic
 
