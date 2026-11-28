@@ -347,10 +347,11 @@ void settings_load(void) {
         // ("enemies": the Enemies setting, gone 2026-11-27 - an old line is dropped at the next save)
         // (nextendo_app_id: Nextendo Network's, gone 2026-11-27 - an older file's is passed over)
         else if (!strcmp(key, "bot_matches"))
-            g_settings.bot_matches = !strcmp(val, "always") ? BOTS_ALWAYS : !strcmp(val, "never") ? BOTS_NEVER :
-                                     !strcmp(val, "players") ? BOTS_PLAYERS : BOTS_AUTO;
-        else if (!strcmp(key, "match_wait")) {
+            g_settings.bot_matches = !strcmp(val, "always") ? BOTS_ALWAYS : !strcmp(val, "players") ? BOTS_PLAYERS
+                                                                                            : BOTS_AUTO;  // (and "never")
+        else if (!strcmp(key, "lobby_wait") || !strcmp(key, "match_wait")) {  // (match_wait: until 2026-11-28)
             int w = atoi(val);
+            if (key[0] == 'm' && w == 60) w = MATCH_WAIT_DEFAULT;  // (the old default, saved in every file: settings.h)
             g_settings.match_wait = w < 1 ? MATCH_WAIT_DEFAULT : w > 300 ? 300 : w;
         }
         else if (!strcmp(key, "online_server")) {
@@ -455,9 +456,9 @@ static void write_settings(void *o) {
     put(o, "check_updates = %d\n", g_settings.check_updates);
     put(o, "player_name = %s\n", g_settings.player_name);
     put(o, "online_server = %s\n", g_settings.online_server);
-    put(o, "bot_matches = %s\n", g_settings.bot_matches == BOTS_ALWAYS ? "always" : g_settings.bot_matches == BOTS_NEVER ? "never" :
+    put(o, "bot_matches = %s\n", g_settings.bot_matches == BOTS_ALWAYS ? "always" :
                                  g_settings.bot_matches == BOTS_PLAYERS ? "players" : "auto");
-    put(o, "match_wait = %d\n", g_settings.match_wait);
+    put(o, "lobby_wait = %d\n", g_settings.match_wait);
     bind_settings_save(put, o);
 }
 

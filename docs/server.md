@@ -45,7 +45,8 @@ line per run in `habits.txt` (about 100 bytes), the newest 2000 kept; a server w
 it from its runs at the start.
 
 Besides the game's connections, the game server's port answers five plain HTTP requests, each then closed:
-`GET /status` (how many players wait for a match: Bot matches: Auto), `GET /runs` (recorded runs for games' own bot
+`GET /status` (how many players wait for a match: a game on Bot matches: Auto asks it before each battle, and plays
+bots on its own computer only when it gets no answer), `GET /runs` (recorded runs for games' own bot
 matches: of each course its 3 longest and its 3 newest, at most 3 MB, made again at most every 5 minutes),
 `GET /habits` (the habits lines), `POST /runs` (a run a game recorded in a bot match on its own computer, kept
 like the runs played here) and `POST /ranking/<method>` (a game's Coin Ranking call, from its bot matches: below). They hold only button presses and numbers: no names, no accounts, no addresses.

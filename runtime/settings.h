@@ -11,12 +11,16 @@ enum { ASPECT_UNLOCKED = 0, ASPECT_ORIGINAL = 1 };
 // their Raspberry Pi at home)
 #define ONLINE_SERVER_DEFAULT "34.66.199.179"
 // Bot matches (Settings.bot_matches; runtime/net/localnex.c local_match_decide): where 35-Player Battle plays when a
-// bros35 server is set - Auto: the server when someone is waiting there, else bots on this computer; Always: bots on
-// this computer; Never: the server
-enum { BOTS_AUTO = 0, BOTS_ALWAYS = 1, BOTS_NEVER = 2, BOTS_PLAYERS = 3 };  // (Players only: the server, no bots)
+// bros35 server is set - Auto: the server (its lobby, then its bots), bots on this computer only when the server can't
+// be reached; Always: bots on this computer; Players only: the server, no bots. (Until 2026-11-28 Auto went to the
+// server only when someone was waiting there - two players on Auto never met - and Never was always the server: the
+// two merged into this Auto then - user. "never" in an older bros35.ini reads as Auto.)
+enum { BOTS_AUTO = 0, BOTS_ALWAYS = 1, BOTS_PLAYERS = 2 };
 // Wait for players (Settings.match_wait): how long the player waits for others on the bros35 server before its bots
 // fill the empty places, in seconds (the server reads it from the game's login: server/nex.c login_wait)
-#define MATCH_WAIT_DEFAULT 60
+// (30 s since 2026-11-28, 60 before - user. bros35.ini's "lobby_wait"; its older "match_wait" line is read too, its
+// 60 - the old default, in every file saved since - as the new default)
+#define MATCH_WAIT_DEFAULT 30
 // Where the HUD's side pieces go in a window wider than 16:9 (runtime/nvn/vulkan/exec.c hud_side): the window's
 // edges, a 21:9 frame's (on 32:9: nearer the middle), or the middle 16:9 as the game draws them
 enum { HUD_EDGES = 0, HUD_21_9 = 1, HUD_MIDDLE = 2 };

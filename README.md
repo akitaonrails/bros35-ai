@@ -26,9 +26,8 @@ Online) decides where each 35-Player Battle is played and against whom:
 
 | Bot matches | Where the battle is | Who you play | When it starts | Internet |
 |---|---|---|---|---|
-| **Auto** (default) | On the server when someone is waiting there; otherwise on your computer | Real players, with the server's bots in the empty places - or 34 bots | When the lobby's wait runs out - or at once against bots | To ask the server, fetch its recorded runs every few hours and send it yours |
+| **Auto** (default) | On the server; on your computer only when the server can't be reached | Real players, with the server's bots in the empty places | When the lobby's wait runs out (30 seconds unless you change it) | Yes (without it: 34 bots on your computer) |
 | **Always** | On your computer | 34 bots | At once | Only to fetch the server's recorded runs every few hours and send it yours (not needed: without a connection the bots use the runs kept before, and yours go later) |
-| **Never** | On the server | Real players, with the server's bots in the empty places | When the lobby's wait runs out | Yes |
 | **Players only** | On the server | Real players only - the empty places are out at "GO!", as on Nintendo's servers | When the lobby's wait runs out, with at least 2 players | Yes |
 
 - **Wait for players** sets how long you wait in a server's lobby: see [Waiting for players](#waiting-for-players)
@@ -41,13 +40,14 @@ Online) decides where each 35-Player Battle is played and against whom:
 
 ### Waiting for players
 
-Each player picks a wait in Settings > Gameplay > Online (**Wait for players**: 5 seconds to 1.5 minutes). A player's
+Each player picks a wait in Settings > Gameplay > Online (**Wait for players**: 5 seconds to 1.5 minutes, 30 seconds by
+default). A player's
 wait starts when they join the server's lobby, and the lobby starts its battle as soon as the **first** of its players'
 waits runs out - so nobody waits longer than they chose, and everyone who joined before then plays in that battle.
 
 | The lobby | The battle starts | The empty places |
 |---|---|---|
-| Real players on Auto or Never | When the first player's wait runs out | The server's bots fill them |
+| Real players on Auto | When the first player's wait runs out | The server's bots fill them |
 | Anyone in it on Players only | When the first wait runs out, once at least 2 players are in | Out at "GO!" - no bots |
 | Alone, on Players only | Not yet: you keep waiting on "Matching..." until someone joins (Cancel leaves) | - |
 | 34 real players | At once | - |
@@ -91,11 +91,10 @@ Discord or anywhere else - with its **Bug report** or **Feature request** form. 
   set by default; anyone can run their own ([docs/server.md](docs/server.md)) and enter its address in Settings >
   Gameplay.
 - **Bot matches** (Settings > Gameplay > Online), each battle's choice of opponents:
-  - **Auto:** joins the players waiting on the server; when nobody is, a battle against 34 bots on your computer
-    starts at once.
+  - **Auto:** every battle on the server; after your wait (**Wait for players**, 30 seconds by default), the
+    server's bots fill the places nobody took. When the server can't be reached, a battle against 34 bots on your
+    computer.
   - **Always:** every battle against 34 bots on your computer - no internet needed.
-  - **Never:** every battle on the server; after your wait (**Wait for players**), the server's bots fill the places
-    nobody took.
   - **Players only:** real players only, as on Nintendo's servers - no bots. After your wait the battle starts with
     everyone in the lobby; alone, you wait until someone joins.
 - **Wait for players** (Settings > Gameplay > Online): how long you wait in a server's lobby for other players - see
