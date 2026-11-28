@@ -22,11 +22,12 @@ Chat and news: the project's Discord server, https://discord.gg/RYY2vqNapH (bug 
 ## Reporting a problem
 
 Please report bugs and request features on the [Issues tab](https://github.com/gminustwo/bros35/issues) - not on
-Discord or anywhere else. For a bug, include:
+Discord or anywhere else - with its **Bug report** or **Feature request** form. The bug report form asks for:
 
 - **The log from the play session where the problem happened:** `bros35.log`. Each start writes a new one and moves
   the one before to `bros35.previous.log`, so attach `bros35.log` before you start bros35 again - or
-  `bros35.previous.log` if you've started it once since. Where it is:
+  `bros35.previous.log` if you've started it once since (started twice since: that log is gone - make the problem
+  happen again). Where it is:
   - Windows: in the bros35 folder, next to `bros35.exe`
   - macOS: `~/Library/Application Support/io.github.bros35`
   - Linux and Steam Deck: `~/.local/share/bros35`

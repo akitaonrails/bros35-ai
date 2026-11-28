@@ -1,0 +1,29 @@
+name: Feature request
+description: An idea for bros35, such as an option, a control, a graphics or sound setting, an online feature, or support for something.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the idea! bros35 runs the game's own code, so requests about the PC side (settings, controls, displays, online play and servers) are the easiest to add; changes to the game itself are case by case.
+
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like?
+      description: What it should do, and where you'd expect to find it (a menu page, a button, a setting).
+    validations:
+      required: true
+
+  - type: textarea
+    id: why
+    attributes:
+      label: Why?
+      description: How you'd use it, or what it would fix for you. If another port or emulator does it, say how.
+
+  - type: input
+    id: version
+    attributes:
+      label: bros35 version
+      description: Shown at the bottom of the start screen.
+      placeholder: "v1.0.0"
