@@ -84,6 +84,8 @@ VkSpan vk_transient(uint64_t size, uint64_t align);
 VkSpan vk_transient_copy(const void *data, uint64_t size, uint64_t align);
 VkSpan vk_readback(uint64_t size);  // host-cached GPU -> CPU staging (read right after the copy completes)
 bool vk_transient_sysmem(void);  // the ring has a chunk in system memory (no resizable BAR)
+bool vk_ring_starved(void);  // no upload space left in the recording in progress: texture uploads wait (exec.c)
+void vk_defer_buffer(VkBuffer buf, VmaAllocation mem);  // freed once the recording in progress is done (textures.c)
 // device-local memory for the submission being recorded, GPU access only (ptr NULL; buf NULL: no memory)
 VkSpan vk_gpu_scratch(uint64_t size, uint64_t align);
 VkDescriptorSet vk_alloc_set(VkDescriptorSetLayout layout);
