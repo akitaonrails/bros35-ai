@@ -84,6 +84,20 @@ static Sub subs[SUBS];
 static int cur_sub;
 static void ss_forget(void);
 static uint64_t submit_seq;  // last submitted
+// The chunks the recording in progress has taken (0 once it's submitted). On a GPU with little memory (integrated
+// graphics: a player's AMD Radeon with 2.6 GB, 2026-11-28) the ring can't grow past a few chunks, and when one
+// recording held them all, vk_transient had nothing to wait for: "ran out of memory for uploads". So the executor
+// submits between two commands once the recording holds RING_HELD_SUBMIT chunks (exec_list): what it used is then
+// submitted work, which a later shortage waits for and reuses. (A normal GPU: an extra submit while loading, at most.)
+#define RING_HELD_SUBMIT 2
+static _Atomic int ring_held;
+// One draw can upload a whole texture pool (draw_ -> pool_set -> vk_view -> upload_texture: the 35-Player Battle
+// screen, 640 MB in one draw) with its render pass begun - no submit possible there. So once the ring can't grow,
+// the recording is "starved": texture uploads wait until it's submitted (textures.c upload_texture_ - the texture is
+// uploaded at its next use, a draw later), and an upload span that still finds no room gets a buffer of its own,
+// freed when the recording is done (vk_defer_buffer).
+static _Atomic bool ring_starved;
+bool vk_ring_starved(void) { return ring_starved; }
 static pthread_mutex_t seq_lock = PTHREAD_MUTEX_INITIALIZER;
 static bool in_pass;
 
@@ -555,6 +569,8 @@ void vk_submit_extra(VkSemaphore wait, VkSemaphore signal, VkCommandBuffer extra
     submit_seq++;
     pthread_mutex_unlock(&seq_lock);
     cur_sub = (cur_sub + 1) % SUBS;
+    ring_held = 0;
+    ring_starved = false;
     stat_flushes++;
     cum_submits++;
     ring_retire();
@@ -817,21 +833,58 @@ VkSpan vk_transient(uint64_t size, uint64_t align) {
     int pick = -1;
     for (int i = 0; i < nchunks; i++)
         if (i != active && chunks[i].seq <= done && chunks[i].size >= size) { pick = i; break; }
+    {   // (debug: LARECOMP_RING_TRACE=1 - who takes a new chunk once the recording holds 3, the first 12 times: a
+        // host backtrace - draw_ -> pool_set -> vk_view -> upload_texture on the 35-Player Battle screen, 2026-11-28)
+        static int tr = -1, n;
+        if (tr < 0) tr = getenv("LARECOMP_RING_TRACE") != NULL;
+        if (tr && ring_held >= 3 && n++ < 12) {
+            extern void plat_print_backtrace(void);
+            LOG("[ringtrace] chunk wanted (held %d, %d chunks): %llu bytes\n", (int)ring_held, nchunks, (unsigned long long)size);
+            plat_print_backtrace();
+        }
+    }
     if (pick < 0) pick = new_chunk(size > CHUNK_SIZE ? size : CHUNK_SIZE);
     if (pick < 0) {  // no memory for another chunk: wait for the work already submitted, which frees the chunks only it
-        // used, and take one of those (the recording in progress keeps its own)
+        // used, and take one of those (the recording in progress keeps its own - it's submitted early once it holds a
+        // few: ring_held)
+        if (!ring_starved) {
+            static int nlog;
+            if (nlog++ < 3) LOG("[vk] transient ring: no room for more uploads (%d chunks, %d of them this recording's): "
+                                "textures wait for the next draw\n", nchunks, (int)ring_held);
+        }
+        ring_starved = true;
         vk_wait_seq(submit_seq);
         done = vk_completed_seq();
         for (int i = 0; i < nchunks; i++)
             if (i != active && chunks[i].seq <= done && chunks[i].size >= size) { pick = i; break; }
-        if (pick < 0) FATAL("the graphics card ran out of memory for uploads (%llu MB needed, %d chunks in use)\n",
-                            (unsigned long long)(size >> 20), nchunks);
+        if (pick < 0) {  // (all of them this recording's: a buffer of its own, freed when the recording is done)
+            VkBufferCreateInfo bi = {.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = size,
+                                     .usage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT |
+                                              VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
+                                              VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT};
+            VmaAllocationCreateInfo ai = {.usage = VMA_MEMORY_USAGE_AUTO_PREFER_HOST,
+                                          .flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT |
+                                                   VMA_ALLOCATION_CREATE_MAPPED_BIT};
+            VkBuffer eb;
+            VmaAllocation em;
+            VmaAllocationInfo info;
+            if (vmaCreateBuffer(g_vk.vma, &bi, &ai, &eb, &em, &info) != VK_SUCCESS)
+                FATAL("the graphics card ran out of memory for uploads (%llu MB needed, %d chunks in use)\n",
+                      (unsigned long long)(size >> 20), nchunks);
+            vk_defer_buffer(eb, em);
+            static int nlog;
+            if (nlog++ < 5) LOG("[vk] transient ring: %llu KB in a buffer of its own (the ring is this recording's)\n",
+                                (unsigned long long)(size >> 10));
+            stat_upload_bytes += size;
+            return (VkSpan){eb, 0, info.pMappedData};
+        }
         static int nlog;
         if (nlog++ < 5) LOG("[vk] transient ring: reused chunk %d after waiting for the GPU\n", pick);
     }
     active = pick;
     chunks[pick].used = size;
     chunks[pick].seq = pending;
+    ring_held++;
     stat_upload_bytes += size;
     return (VkSpan){chunks[pick].buf, 0, chunks[pick].ptr};
 }
@@ -7113,6 +7166,11 @@ static void renderer_save_texture_alpha(TexBackend *b, const char *path) { save_
 static void exec_list(uint64_t handle, int depth) {
     uint64_t p = handle;
     for (int guard = 0; guard < 10000000; guard++) {
+        if (ring_held >= RING_HELD_SUBMIT) {  // (between two commands: the uploads so far go to the GPU - ring_held)
+            static int nlog;
+            if (nlog++ < 3) LOG("[vk] transient ring: %d chunks of uploads in one recording: submitted early\n", (int)ring_held);
+            renderer_submit();
+        }
         CmdRec *r = (CmdRec *)(uintptr_t)p;
         void *x = r->extra;
         if (r->op < CMD_COUNT) op_counts[r->op]++;

@@ -434,6 +434,7 @@ static void defer(Dead d) {
 }
 
 void vk_defer_image(VkImage img, VmaAllocation mem) { defer((Dead){.img = img, .mem = mem}); }
+void vk_defer_buffer(VkBuffer buf, VmaAllocation mem) { defer((Dead){.buf = buf, .mem = mem}); }
 
 void vk_dl_note_upload(void *img, uint32_t w, uint32_t h, uint32_t lv);  // (exec.c: LARECOMP_VK_DEVLOST_TRACE)
 
@@ -1223,6 +1224,9 @@ static void upload_texture(NvnTexture *t, TexBackend *b) {
 }
 
 static void upload_texture_(NvnTexture *t, TexBackend *b) {
+    // (no upload space left this recording - a GPU with little memory: the texture's upload waits for its next use,
+    // once the recording is submitted - exec.c ring_starved)
+    if (vk_ring_starved()) return;
     bool sparse = t->pool && (t->pool->flags & NVN_POOL_VIRTUAL);
     if ((!t->addr && !sparse) || t->target == 10) return;
     if (b->mod_img) mod_poll(t, b);
