@@ -25,16 +25,19 @@
 // The session log (runtime/log.c): logs/bros35_<date>_<time>.log in the data folder, the newest 10 kept, whether
 // bros35 was started from a desktop, Steam or a terminal (which still gets every line). The folder is chosen as
 // runtime/paths.c does (rt_paths_init runs later): LARECOMP_DATA_ROOT, the program's own folder in dev mode (the
-// starting folder has extracted/), else data_dir. (Until 2026-11-28: bros35.log there, written only without a
-// terminal, and bros35.previous.log the run before - both join logs/ at the first start.)
+// starting folder has extracted/; an AppImage's: the folder the AppImage is in - its program sits in a read-only
+// mount), else data_dir. (Until 2026-11-28: bros35.log there, written only without a terminal, and
+// bros35.previous.log the run before - both join logs/ at the first start.)
 void posix_log_to_file(const char *data_dir) {
     if (prime_headless) return;  // keep the setup progress pipe on every POSIX host
     char dir[1000], exe[900];
-    const char *env = getenv("LARECOMP_DATA_ROOT");
+    const char *env = getenv("LARECOMP_DATA_ROOT"), *appimage = getenv("APPIMAGE");
     struct stat st;
+    bool dev = stat("extracted", &st) == 0 && S_ISDIR(st.st_mode);
     if (env && *env) snprintf(dir, sizeof dir, "%s/logs", env);
-    else if (stat("extracted", &st) == 0 && S_ISDIR(st.st_mode) && plat_exe_path(exe, sizeof exe) && strrchr(exe, '/') &&
-             !strstr(exe, ".app/")) {
+    else if (dev && appimage && strrchr(appimage, '/'))
+        snprintf(dir, sizeof dir, "%.*s/logs", (int)(strrchr(appimage, '/') - appimage), appimage);
+    else if (dev && plat_exe_path(exe, sizeof exe) && strrchr(exe, '/') && !strstr(exe, ".app/")) {
         *strrchr(exe, '/') = 0;
         snprintf(dir, sizeof dir, "%s/logs", exe);
     } else if (data_dir && *data_dir) snprintf(dir, sizeof dir, "%s/logs", data_dir);
