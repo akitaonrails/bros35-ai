@@ -34,12 +34,20 @@ typedef struct {
                                          // never written (empty: none)
     void (*before_plan)(void);           // (a match is about to read the runs for its bots: a fetch of a server's
                                          // runs still under way may finish first)
-    void (*on_run_kept)(const char *path);  // (the player's run was just kept: the game sends it to its bros35 server)
+    void (*on_run_kept)(const char *path);
+    bool trace_calls;                    // (test) every NEX call a game makes, in the log
+    // (a game's own server) Coin Ranking is the bros35 server's: each Ranking2 call (and a score from a match's
+    // report, as a PutScore) goes there - true and its answer (out, malloc'd; *err a NEX error, 0 answered), false
+    // when it can't be reached (answered here then)
+    bool (*ranking_call)(uint32_t method, const uint8_t *body, size_t n, uint8_t **out, size_t *on, uint32_t *err);  // (the player's run was just kept: the game sends it to its bros35 server)
 } SrvConfig;
 extern SrvConfig g_cfg;  // (the defaults: the program's)
 
 // starts the server as g_cfg says (its ports: set there), in threads of its own; false: it couldn't listen
 bool srv_start(void);
+// A player's account number from its game's secret id (32 hex digits, made once per install: runtime/net/online.c):
+// the same on every bros35 server and in the game's own; 0 for an id that isn't one
+uint64_t pid_of_id(const char *id);
 
 #ifdef __cplusplus
 }

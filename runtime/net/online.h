@@ -26,6 +26,10 @@ int online_server_waiting(void);
 // An HTTP GET of its (/status, /runs, /habits): the body (malloc'd, NUL-terminated), NULL if it can't be reached or
 // doesn't answer 200; at most max bytes
 char *online_server_get(const char *path, size_t *len, int connect_ms, int wait_ms, size_t max);
+// The player's secret id for bros35 servers (32 hex digits, made once, kept next to bros35.ini) and the account
+// number servers make of it (server/server.h pid_of_id) - the same every session: its place in Coin Ranking
+const char *online_player_id(void);
+uint64_t online_player_pid(void);
 // any request (GET, POST with body), the answer whatever its status (*status: its HTTP status)
 char *online_server_request(const char *method, const char *path, const void *body, size_t bn, size_t *len,
                             int *status, int connect_ms, int wait_ms, size_t max);

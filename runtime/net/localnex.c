@@ -4,6 +4,7 @@
 #include "localnex.h"
 
 #include <dirent.h>
+#include <stdatomic.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -281,6 +282,33 @@ static void run_kept(const char *path) {  // (the server's core: the player's ru
     runs_send_start();
 }
 
+// ---------------------------------------------------------------- Coin Ranking: the bros35 server's
+// Coin Ranking is one for everyone: a match against bots here hands its ranking calls - the Coin Ranking screen's,
+// and the player's score from its match report (server/nex.c round_report) - to the bros35 server set (POST
+// /ranking/<method>?id=<the player's id>, server/conn.c), as the player its id names there. Without a server set, or
+// while it can't be reached (tried again after a minute), the game's own server answers: the player's own scores.
+static bool ranking_hand_on(uint32_t method, const uint8_t *body, size_t n, uint8_t **out, size_t *on, uint32_t *err) {
+    static _Atomic uint64_t down_until;
+    const char *id = online_player_id();
+    if (!online_server_set() || !id || now_ms() < down_until) return false;
+    char path[96];
+    snprintf(path, sizeof path, "/ranking/%u?id=%s", method, id);
+    size_t len = 0;
+    int status = 0;
+    char *b = online_server_request("POST", path, body, n, &len, &status, 2000, 4000, 1u << 20);
+    if (!b || (status != 200 && status != 400)) {
+        LOG("[ranking] the bros35 server's Coin Ranking %s: this computer's answers it for a minute\n",
+            !b ? "can't be reached" : "isn't there (a server from before 2026-11-28)");
+        free(b);
+        down_until = now_ms() + 60000;
+        return false;
+    }
+    *err = status == 400 ? (uint32_t)strtoul(b, NULL, 16) : 0;
+    if (status == 400 && !*err) *err = 0x8001000A;
+    *out = (uint8_t *)b, *on = len;
+    return true;
+}
+
 // (the server's core, as a match plans its bots' runs: a fetch under way gets up to 4 s to finish)
 static void shared_before_plan(void) {
     pthread_mutex_lock(&g_fetch_lk);
@@ -381,6 +409,8 @@ static void start_once(void) {
     if (ghosts && g_shared[0]) snprintf(c->shared_dir, sizeof c->shared_dir, "%s", g_shared);
     c->before_plan = shared_before_plan;
     c->on_run_kept = run_kept;
+    c->ranking_call = ranking_hand_on;
+    c->trace_calls = getenv("LARECOMP_NEX_CALLS") != NULL;  // (test: every call the game makes, in the log)
     g_started = srv_start();
     if (g_started) runs_send_start();  // (runs kept before and not sent yet)
 }
@@ -389,7 +419,10 @@ bool local_map_connect(uint32_t ip_net, uint16_t port, uint32_t *real_ip, uint16
     (void)port;
     if (ip_net != LOCAL_NEX_IP && ip_net != LOCAL_RELAY_IP) return false;
     if (custom_server_active()) return false;  // (a bros35 server's addresses: online.c custom_server_map_connect)
-    if (ip_net == LOCAL_NEX_IP) g_cfg.login_pid = 0x00B0535001ull;  // (the player's account here)
+    if (ip_net == LOCAL_NEX_IP) {  // (the player's account here: its account on bros35 servers - one Coin Ranking)
+        uint64_t pid = online_player_pid();
+        g_cfg.login_pid = pid ? pid : 0x00B0535001ull;
+    }
     pthread_once(&g_once, start_once);
     if (!g_started) return false;
     *real_ip = htonl(0x7F000001);

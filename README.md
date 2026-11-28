@@ -113,6 +113,12 @@ Discord or anywhere else - with its **Bug report** or **Feature request** form. 
   how you went out): no name, no account, nothing else from your computer. With the server field blank, nothing is
   sent.
 - **Spectating** after a knockout, as in the original.
+- **Coin Ranking** (the main menu's + button, once the game has unlocked it): the weekly ranking of the most coins
+  earned in one battle, Monday to Monday, with your place, grade (S to E), the top players and your results graph
+  over the last 10 weeks. It's one ranking for everyone on the bros35 server you've set: battles there and battles
+  against bots on your computer both count. Your place is kept by a random ID bros35 makes once,
+  `bros35-player.id` next to `bros35.ini` (it holds no name; deleting it makes you a new player). With the server
+  field blank, the ranking holds only your own results.
 - **Course Practice** offline, with every course open.
 
 **Controls**

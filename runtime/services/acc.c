@@ -81,8 +81,11 @@ static void manager(Service *s, IpcReq *req, IpcResp *resp) {
         bool ok = true;
         // (";players=1": Bot matches: Players only - the server's lobby starts with real players only, no bots:
         // server/nex.c login_players)
-        snprintf(tok, sizeof tok, "bros35-match;wait=%d%s", g_settings.match_wait,
-                 g_settings.bot_matches == BOTS_PLAYERS ? ";players=1" : "");
+        // (";id=": the player's secret id - the same account every session: runtime/net/online.c)
+        extern const char *online_player_id(void);
+        const char *pid = online_player_id();
+        snprintf(tok, sizeof tok, "bros35-match;wait=%d%s%s%s", g_settings.match_wait,
+                 g_settings.bot_matches == BOTS_PLAYERS ? ";players=1" : "", pid ? ";id=" : "", pid ? pid : "");
         size_t n = ok ? strlen(tok) : 0;
         if (b && b->size) {
             memset((void *)(uintptr_t)b->addr, 0, b->size);

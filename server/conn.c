@@ -255,6 +255,46 @@ bool conn_ws_accept(Conn *c, char *path, size_t pn) {
             send(c->s, resp, rl, SEND_FLAGS);
             return false;
         }
+        if (!strncmp(req, "POST /ranking/", 14) && !header(req, "Sec-WebSocket-Key", key, sizeof key)) {
+            // A bros35 game's own server handing on its player's Coin Ranking call (runtime/net/localnex.c): the
+            // player is the one its game's secret id names (server.h pid_of_id) - answered, then closed
+            unsigned method = 0;
+            char id[40] = "", cl[32] = "", ip[64], resp[200];
+            const char *q = strstr(req, "?id=");
+            if (q) snprintf(id, sizeof id, "%.32s", q + 4);
+            sscanf(req + 14, "%u", &method);
+            long want = header(req, "Content-Length", cl, sizeof cl) ? strtol(cl, NULL, 10) : -1;
+            uint64_t pid = pid_of_id(id);
+            conn_ip(c, ip, sizeof ip);
+            char *colon = strrchr(ip, ':');
+            if (colon) *colon = 0;
+            uint32_t err = 0x8001000A;  // (Core::InvalidArgument)
+            Wr w = {0};
+            char *body = want >= 0 && want <= 16384 && pid && ranking_http_allowed(ip) ? malloc((size_t)want + 1) : NULL;
+            if (body) {
+                size_t have = n - used < (size_t)want ? n - used : (size_t)want;
+                memcpy(body, req + used, have);
+                while (have < (size_t)want) {
+                    int k2 = (int)recv(c->s, body + have, (int)((size_t)want - have), 0);
+                    if (k2 <= 0) break;
+                    have += (size_t)k2;
+                }
+                if (have == (size_t)want) err = ranking_call(pid, method, (const uint8_t *)body, have, &w, ip);
+                free(body);
+            }
+            int rl = err ? snprintf(resp, sizeof resp, "HTTP/1.1 400 Bad Request\r\nContent-Type: text/plain\r\n"
+                                    "Content-Length: 8\r\nConnection: close\r\n\r\n%08x", err)
+                         : snprintf(resp, sizeof resp, "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\n"
+                                    "Content-Length: %zu\r\nConnection: close\r\n\r\n", w.n);
+            send(c->s, resp, rl, SEND_FLAGS);
+            for (size_t at = 0; !err && at < w.n;) {
+                int k2 = (int)send(c->s, (const char *)w.b + at, (int)(w.n - at), SEND_FLAGS);
+                if (k2 <= 0) break;
+                at += (size_t)k2;
+            }
+            w_free(&w);
+            return false;
+        }
         bool runs = !strncmp(req, "GET /runs ", 10), habits = !strncmp(req, "GET /habits ", 12);
         if ((runs || habits) && !header(req, "Sec-WebSocket-Key", key, sizeof key)) {
             // A bros35 game fetching what its own bot matches play by (runtime/net/localnex.c): the players' recorded

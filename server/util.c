@@ -1,6 +1,8 @@
 // bros35-server: the log, time, dice and the little cryptography the protocols need (see srv.h).
 #include "srv.h"
 
+#include <ctype.h>
+
 #include <dirent.h>
 #include <math.h>
 #include <sys/stat.h>
@@ -341,4 +343,16 @@ bool crypto_selftest(void) {
     rc4((const uint8_t *)"Key", 3, r, 5);
     ok &= hex_is(r, 5, "bbf316e8d9");
     return ok;
+}
+
+// (server.h) 0xB2 followed by 32 bits of the id's SHA-1: apart from the numbers logins without an id get (0xB1...) and
+// the bots' (0xB0535...). The id stays secret: the number doesn't give it away, so nobody plays as someone else.
+uint64_t pid_of_id(const char *id) {
+    if (!id) return 0;
+    for (int i = 0; i < 32; i++)
+        if (!isxdigit((unsigned char)id[i])) return 0;
+    if (isxdigit((unsigned char)id[32])) return 0;
+    uint8_t h[20];
+    sha1(id, 32, h);
+    return 0xB200000000ull | (uint64_t)h[0] << 24 | (uint64_t)h[1] << 16 | (uint64_t)h[2] << 8 | h[3];
 }
