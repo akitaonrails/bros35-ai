@@ -2,11 +2,11 @@
 
 `bros35-server` is a dedicated server for 35-Player Battle. Players' games log in to it, it matches them together,
 and their match runs through its relay. Bots fill every place nobody took, so a match always has 35 players, and
-bots replay the players' recorded runs, so their tiles move. It needs no Nextendo Network account and no game
+bots replay the players' recorded runs, so their tiles move. It needs no account and no game
 files. It's a small C program (`server/`) with no libraries besides the system's, for Windows and Linux.
 
-The game's own bot matches (Settings > Gameplay > Online > Bot matches) run the same server code inside the game, on
-this computer only: one copy of the server, so a match against bots plays the same at home and online.
+The game's own bot matches (Settings > Gameplay > Online > bros35 server left blank) run the same server code inside
+the game, on this computer only: one copy of the server, so a match against bots plays the same at home and online.
 
 ## Running it
 
@@ -14,6 +14,8 @@ this computer only: one copy of the server, so a match against bots plays the sa
 make server                          # build/server/bros35-server(.exe)
 build/server/bros35-server           # listens on TCP 42400 (game server) and 42401 (relay)
 ```
+
+On Google Cloud, in a Docker container: `server/cloud/DEPLOY.md`.
 
 | Option | Default | |
 |---|---|---|
@@ -80,8 +82,9 @@ players and bots costs about 10 to 20 kbit/s per player.
 ## Playing on it
 
 In bros35: **F1 → Gameplay → Online → bros35 server** = the server's address (`host` or `host:port`). Then start a
-35-Player Battle. Everything online goes to that server, in plain text (no TLS). The game's own bot matches and
-Nextendo Network are used only while the setting is blank.
+35-Player Battle. Everything online goes to that server, in plain text (no TLS). It starts out as the default
+server (`ONLINE_SERVER_DEFAULT`, runtime/settings.h); **Reset server** below the field puts it back. Blank: the
+game's own bot matches, on this computer.
 
 ## How it works
 
@@ -99,7 +102,11 @@ matchmaking, then eagle (WebSocket, bit-packed packets) for the match. The serve
   `--lobby-wait` runs out. **Each game is told it owns the lobby**, because that's the flow where a game drives its
   own way to the match: it hears each joining player (notification 3001), closes the lobby at 35, starts the round
   and goes to the relay. Being told someone else owns the lobby leaves a game stuck in "Matching…". The relay
-  address goes out about 1 s after the matchmaking answer; a game drops it before then.
+  address goes out about 1 s after the matchmaking answer; a game drops it before then. A bros35 game says in its
+  login how long its player waits for others (`bros35-match;wait=<seconds>`: the lobby closes when the first of its
+  players' waits runs out) and, on Bot matches: Players only, `;players=1`: that lobby gets **no bots**. It waits for a
+  second player however long it takes (the game stays on "Matching…", where the player can cancel), and at "GO!" the
+  places nobody took are knocked out, so the battle is between the real players alone.
 - **Match** (`server/match.c`): each game raises relay counter 0 as it arrives and takes the value as its player id.
   The counter starts at 35 − players, so real players get the last ids and bots get the rest. **The server is player
   0, the match's host**: it sends the bots' JoinMatch, AcceptMatch for each real player, AddPlayer for all 35 and
@@ -126,7 +133,7 @@ matchmaking, then eagle (WebSocket, bit-packed packets) for the match. The serve
   Mario die in its tile without its Dead tells the server, with a WebSocket frame of its own written into its relay
   connection between two of the game's frames: eagle RPC 100 to node 0 (the server), with the bot's player id. The
   server then knocks that bot out, credited to a player whose enemies reached it lately. Only to a bros35 server
-  (plain connections), never to Nextendo Network.
+  (plain connections).
 
 ## Limits for the internet
 
@@ -162,7 +169,8 @@ Verified on this PC with hidden game copies (2026-11-21), in scratch folders wit
    could send a random id of its own (made once, kept in `user/`) with its login.
 2. **A player who disconnects mid-match** gets a Dead said for it; eagle's node-removed notice could follow, once
    its layout is known.
-3. **A public address.** Where the server runs (this PC with port forwarding, a Raspberry Pi, a Linux VPS), and
-   whether the game should default to it.
+3. **A name for the public address** (done 2026-11-27: the server runs on Google Cloud, `server/cloud/DEPLOY.md`,
+   and the game defaults to its address, `ONLINE_SERVER_DEFAULT`). A dynamic DNS name would survive the address
+   changing if the machine is ever stopped and started.
 4. From the bot matches: check the course order past course 1 with a real run, and enemies a player sends into a
    replaying bot's tile (they could really knock it out).

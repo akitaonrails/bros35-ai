@@ -125,15 +125,7 @@ static void recompute_keyboard(void) {
     uint64_t b = 0;
     for (int i = 0; i < BIND_PAD_COUNT; i++)
         if (key_on[i]) b |= 1ull << i;
-    static const uint8_t beam_dir[4] = {BTN_UP, BTN_RIGHT, BTN_DOWN, BTN_LEFT};  // Power, Wave, Ice, Plasma
-    // (the GameCube layout's Classic scheme picks beams with the right stick - X fires a missile there: the same
-    // directions on the stick, below)
-    int beam = -1;
-    for (int i = 0; i < 4; i++)
-        if (key_on[BIND_BEAM_POWER + i]) {
-            if (bind_gamecube_active()) beam = i;
-            else b |= 1ull << BTN_X | 1ull << beam_dir[i];
-        }
+    // (Metroid Prime's four beam keys - X and a d-pad direction - do nothing: gone from the Controls tab 2026-11-27)
     for (int sc = 1; sc < BIND_KEY_HOST_COUNT; sc++)
         if (key_menu[sc] && held_key(sc) && menu_key(sc) >= 0 && !back_on_release(sc)) b |= 1ull << menu_key(sc);
     key_buttons = b;
@@ -141,7 +133,6 @@ static void recompute_keyboard(void) {
     key_ly = (key_on[BIND_LS_UP] - key_on[BIND_LS_DOWN]) * 32767;
     key_rx = (key_on[BIND_RS_RIGHT] - key_on[BIND_RS_LEFT]) * 32767;
     key_ry = (key_on[BIND_RS_UP] - key_on[BIND_RS_DOWN]) * 32767;
-    if (beam >= 0) key_rx = beam == 1 ? 32767 : beam == 3 ? -32767 : 0, key_ry = beam == 0 ? 32767 : beam == 2 ? -32767 : 0;
 }
 
 // ---- Mouse (runtime/hle/game.c mouse aim)
@@ -324,6 +315,10 @@ SDL_Gamepad *input_gamepad(void) { return host_test ? NULL : pad; }  // (binding
 // buttons for play (glyphs.c; issue #52), so there the face buttons are their bindings - but the one labelled A
 // confirms as in every menu, so both it and play's A (the right button) close a message.
 static uint8_t pad_menu[4];  // SDL_GAMEPAD_BUTTON_SOUTH, EAST, WEST, NORTH: pressed in a menu
+// In play the face buttons can do what the Controls page's diamond says (runtime/hle/playpad.c: Jump, Run, the item
+// roulette or nothing, by position) instead of their bindings: the Switch buttons each presses, decided as it's
+// pressed (-1: its bindings), so it keeps its meaning until it's let go, as in menus.
+static int64_t pad_play[4] = {-1, -1, -1, -1};
 static uint32_t pad_was;
 
 // Controller buttons (and the triggers as buttons) -> Switch buttons through g_bind_pad; the sticks stay the sticks.
@@ -340,21 +335,29 @@ static void recompute_pad(void) {
         if (lt > 29000 && !SDL_GamepadHasButton(pad, SDL_GAMEPAD_BUTTON_MISC3)) host |= 1u << SDL_GAMEPAD_BUTTON_MISC3;
         if (rt > 29000 && !SDL_GamepadHasButton(pad, SDL_GAMEPAD_BUTTON_MISC4)) host |= 1u << SDL_GAMEPAD_BUTTON_MISC4;
     }
-    uint32_t pressed = host & ~pad_was, menu_held = 0;
+    uint32_t pressed = host & ~pad_was, menu_held = 0, play_held = 0;
     pad_was = host;
     extern bool game_message_screen(void);  // runtime/hle/game.c
+    extern int64_t playpad_face_buttons(int f);  // runtime/hle/playpad.c
     bool message = pressed & 15 ? game_message_screen() : false;
     for (int f = 0; f < 4; f++) {
-        if (pressed >> f & 1)
-            pad_menu[f] = (g_settings.face_buttons == FACE_LABELS || bind_gamecube_active()) && !game_in_play() &&
+        if (pressed >> f & 1) {
+            bool play = game_in_play();
+            pad_menu[f] = (g_settings.face_buttons == FACE_LABELS || bind_gamecube_active()) && !play &&
                           (!message || bind_face_label(0, f) == BIND_A);
+            pad_play[f] = play && !message && !bind_gamecube_active() ? playpad_face_buttons(f) : -1;
+        }
         if ((host >> f & 1) && pad_menu[f]) menu_held |= 1u << f;
+        else if ((host >> f & 1) && pad_play[f] >= 0) play_held |= 1u << f;
     }
     uint64_t b = 0;
+    uint32_t taken = menu_held | play_held;
     for (int i = 0; i < BIND_PAD_COUNT; i++)
-        if (g_bind_pad[i] >= 0 && g_bind_pad[i] < PADB_HOST_COUNT && ((host & ~menu_held) >> g_bind_pad[i] & 1)) b |= 1ull << i;
-    for (int f = 0; f < 4; f++)
+        if (g_bind_pad[i] >= 0 && g_bind_pad[i] < PADB_HOST_COUNT && ((host & ~taken) >> g_bind_pad[i] & 1)) b |= 1ull << i;
+    for (int f = 0; f < 4; f++) {
         if (menu_held >> f & 1) b |= 1ull << bind_face_label(0, f);
+        if (play_held >> f & 1) b |= (uint64_t)pad_play[f];
+    }
     pad_buttons = b;
     if (!pad || host_test) {  // (a test's resting stick: through the dead zone as a real one)
         raw_rx = test_rx, raw_ry = test_ry;
@@ -452,10 +455,12 @@ static _Atomic int pad_family;
 // call there waits for SDL's joystick lock, and while the event thread held it the game stood still for up to a
 // second at a time in its controller read (fill_state -> glyphs_frame -> SDL_GetGamepadType, 2026-11-17).
 static _Atomic int pad_type_now = -1, pad_label_now[4];
+static uint32_t pad_id_now;  // (its vendor:product as noted: Steam Input's pad for another controller changes it)
 int input_pad_label(int host) { return host >= 0 && host < 4 ? pad_label_now[host] : SDL_GAMEPAD_BUTTON_LABEL_UNKNOWN; }
 int input_pad_type(void);
 static void note_family(void) {
     pad_type_now = pad ? (int)SDL_GetGamepadType(pad) : -1;
+    pad_id_now = pad ? (uint32_t)SDL_GetGamepadVendor(pad) << 16 | SDL_GetGamepadProduct(pad) : 0;
     for (int h = 0; h < 4; h++)
         pad_label_now[h] = pad ? (int)SDL_GetGamepadButtonLabel(pad, (SDL_GamepadButton)h) : SDL_GAMEPAD_BUTTON_LABEL_UNKNOWN;
     int f = 0;
@@ -529,7 +534,9 @@ static void log_pad(void) {
     SDL_free(m);
 #endif
     SDL_PropertiesID p = SDL_GetGamepadProperties(pad);
-    LOG("[input] gamepad: %s (rumble %s)\n", SDL_GetGamepadName(pad),
+    const char *type = SDL_GetGamepadStringForType(SDL_GetGamepadType(pad));
+    LOG("[input] gamepad: %s (%04x:%04x, type %s%s, rumble %s)\n", SDL_GetGamepadName(pad), SDL_GetGamepadVendor(pad),
+        SDL_GetGamepadProduct(pad), type ? type : "unknown", SDL_GetGamepadSteamHandle(pad) ? ", through Steam Input" : "",
         SDL_GetBooleanProperty(p, SDL_PROP_GAMEPAD_CAP_RUMBLE_BOOLEAN, false) ? "yes" : "no");
     static const char *const side[4] = {"bottom", "right", "left", "top"};  // (SDL_GAMEPAD_BUTTON_SOUTH ...)
     LOG("[input] menus: A (confirm) is its %s face button, B (back) its %s one; in play the bindings\n",
@@ -571,6 +578,16 @@ static void use_pad(SDL_Gamepad *p) {
     pad = p;
     log_pad(); note_family(); motion_pad(pad);
     recompute_pad();  // (buttons held on the one before are let go)
+}
+// The controller in use is another one now, behind the same SDL gamepad: Steam Input moves controllers between its
+// virtual pads (a DualSense switched off, the Steam Controller took over its pad - which kept the DualSense's
+// PlayStation button icons: the type was only looked at as a pad was picked, 2026-11-27), or SDL remapped it. Its
+// name, type and labels again: the button icons, the menus' A / B, the gyro.
+static void pad_changed(const char *why) {
+    if (!pad) return;
+    LOG("[input] the controller in use changed behind its pad (%s)\n", why);
+    log_pad(); note_family(); motion_pad(pad);
+    recompute_pad();
 }
 static void open_pad(SDL_JoystickID id) {
     if (pad_is_open(id) || pads_n == PADS_MAX) return;
@@ -664,6 +681,16 @@ void input_handle_event(const SDL_Event *e) {
         gamecube_update();
         recompute_pad();
         break;
+    case SDL_EVENT_GAMEPAD_STEAM_HANDLE_UPDATED: case SDL_EVENT_GAMEPAD_REMAPPED:
+        if (pad && SDL_GetGamepadID(pad) == e->gdevice.which)
+            pad_changed(e->type == SDL_EVENT_GAMEPAD_REMAPPED ? "its mapping changed" : "Steam Input");
+        else if (pad_is_open(e->gdevice.which)) {
+            SDL_Gamepad *g = SDL_GetGamepadFromID(e->gdevice.which);
+            LOG("[input] %s (not in use) %s\n", g ? SDL_GetGamepadName(g) : "a controller",
+                e->type == SDL_EVENT_GAMEPAD_REMAPPED ? "was remapped" : "is another controller now (Steam Input)");
+        }
+        gamecube_update();
+        break;
     case SDL_EVENT_GAMEPAD_AXIS_MOTION: case SDL_EVENT_GAMEPAD_BUTTON_DOWN: case SDL_EVENT_GAMEPAD_BUTTON_UP:
         if (e->type == SDL_EVENT_GAMEPAD_BUTTON_DOWN || (e->type == SDL_EVENT_GAMEPAD_AXIS_MOTION && abs(e->gaxis.value) > 20000)) {
             glyphs_note_device(GLYPH_DEV_PAD);
@@ -671,7 +698,9 @@ void input_handle_event(const SDL_Event *e) {
             if ((!pad || SDL_GetGamepadID(pad) != which) && pad_is_open(which)) {  // (another controller picked up)
                 SDL_Gamepad *g = SDL_GetGamepadFromID(which);
                 if (g) use_pad(g);
-            }
+            } else if (pad && e->type == SDL_EVENT_GAMEPAD_BUTTON_DOWN && ((int)SDL_GetGamepadType(pad) != pad_type_now ||
+                       ((uint32_t)SDL_GetGamepadVendor(pad) << 16 | SDL_GetGamepadProduct(pad)) != pad_id_now))
+                pad_changed("its type or ids changed");  // (in case no event said so)
         }
         recompute_pad();
         break;
@@ -907,6 +936,7 @@ void input_frame(uint64_t frame) {
     for (int i = 0; i < 2; i++)  // a wheel notch's binding lets go
         if (wheel_frames[i] && !--wheel_frames[i]) { keys_down[i ? BIND_WHEEL_DOWN : BIND_WHEEL_UP] = 0; recompute_keyboard(); }
     host_test_frame(frame);
+    { extern void playpad_frame(void); playpad_frame(); }  // (runtime/hle/playpad.c: in a course or not)
     motion_frame(frame);  // (LARECOMP_GYRO_TEST)
     const char *spec = getenv("LARECOMP_INPUT");
     if (!spec) return;

@@ -18,10 +18,14 @@ struct NexConn {
     uint16_t seq;  // (my reliable data packets: 1, 2, ...)
     uint64_t pid;
     uint32_t gid;  // (the gathering it asked to join: 0 none)
+    int wait_s;    // (how long the player waits for others before bots fill its lobby: 0 the server's own)
+    bool players;  // (real players only: its lobby gets no bots - lobby.c)
     char ip[48];
 };
 
 void nex_ref(NexConn *c) { atomic_fetch_add(&c->refs, 1); }
+int nex_wait_s(const NexConn *c) { return c->wait_s; }
+bool nex_players_only(const NexConn *c) { return c->players; }
 void nex_unref(NexConn *c) {
     if (!c || atomic_fetch_sub(&c->refs, 1) != 1) return;
     conn_unref(c->c);
@@ -50,7 +54,7 @@ static uint64_t nex_now(void) {
 // its address not yet claimed (players behind one router stay apart unless two log in within that tenth of a second).
 static pthread_mutex_t g_acct_lk = PTHREAD_MUTEX_INITIALIZER;
 static uint64_t g_next_pid;
-typedef struct { uint64_t pid, ms; char ip[48]; bool claimed; } Login;
+typedef struct { uint64_t pid, ms; char ip[48]; bool claimed, players; int wait_s; } Login;
 #define LOGINS 1024
 static Login g_logins[LOGINS];
 static int g_login_next;
@@ -62,10 +66,10 @@ static uint64_t new_pid(void) {
     pthread_mutex_unlock(&g_acct_lk);
     return pid;
 }
-static void login_keep(uint64_t pid, const char *ip) {
+static void login_keep(uint64_t pid, const char *ip, int wait_s, bool players) {
     pthread_mutex_lock(&g_acct_lk);
     Login *l = &g_logins[g_login_next++ % LOGINS];
-    l->pid = pid, l->ms = mono_ms(), l->claimed = false;
+    l->pid = pid, l->ms = mono_ms(), l->claimed = false, l->wait_s = wait_s, l->players = players;
     snprintf(l->ip, sizeof l->ip, "%s", ip);
     pthread_mutex_unlock(&g_acct_lk);
 }
@@ -80,8 +84,8 @@ static int logins_from(const char *ip) {
     pthread_mutex_unlock(&g_acct_lk);
     return n;
 }
-// the account a matchmaking connection from ip belongs to (0: no login from there lately)
-static uint64_t login_claim(const char *ip) {
+// the account a matchmaking connection from ip belongs to (0: no login from there lately), and its wait
+static uint64_t login_claim(const char *ip, int *wait_s, bool *players) {
     uint64_t now = mono_ms();
     Login *best = NULL;
     pthread_mutex_lock(&g_acct_lk);
@@ -95,7 +99,7 @@ static uint64_t login_claim(const char *ip) {
             if (l->pid && now - l->ms < 1800000 && !strcmp(l->ip, ip) && (!best || l->ms > best->ms)) best = l;
         }
     uint64_t pid = best ? best->pid : 0;
-    if (best) best->claimed = true;
+    if (best) best->claimed = true, *wait_s = best->wait_s, *players = best->players;
     pthread_mutex_unlock(&g_acct_lk);
     return pid;
 }
@@ -191,8 +195,30 @@ void nex_notify(NexConn *c, uint64_t source, uint32_t type, uint64_t p1, uint64_
 }
 
 // ---------------------------------------------------------------- the calls
+// The player's wait for others, in its login: a bros35 game's identity token is "bros35-match;wait=<seconds>" (its
+// runtime/services/acc.c; Settings > Gameplay > Online > Wait for players). 0: none there - the server's own wait.
+#define WAIT_MARK "bros35-match;wait="
+static int login_wait(const uint8_t *body, size_t n) {
+    size_t ml = sizeof WAIT_MARK - 1;
+    for (size_t i = 0; i + ml < n; i++) {
+        if (memcmp(body + i, WAIT_MARK, ml)) continue;
+        int w = 0;
+        for (size_t k = i + ml; k < n && k < i + ml + 4 && body[k] >= '0' && body[k] <= '9'; k++) w = w * 10 + (body[k] - '0');
+        return w < 1 ? 0 : w > MAX_WAIT_S ? MAX_WAIT_S : w;
+    }
+    return 0;
+}
+// Real players only (Bot matches: Players only): ";players=1" after the wait in the same token
+static bool login_players(const uint8_t *body, size_t n) {
+    static const char mark[] = ";players=1";
+    size_t ml = sizeof mark - 1;
+    for (size_t i = 0; i + ml <= n; i++)
+        if (!memcmp(body + i, mark, ml)) return true;
+    return false;
+}
+
 // ValidateAndRequestTicketWithParam: a new account, a ticket for the matchmaking server, and where that is
-static void auth_login(NexConn *c, uint32_t call) {
+static void auth_login(NexConn *c, uint32_t call, const uint8_t *body, size_t n) {
     if (!g_cfg.login_pid && logins_from(c->ip) >= LOGINS_PER_MINUTE) {
         static uint64_t said;
         if (mono_ms() - said > 10000) said = mono_ms(), LOG("[nex] %s logs in too often: turned away\n", c->ip);
@@ -204,7 +230,9 @@ static void auth_login(NexConn *c, uint32_t call) {
     rand_bytes(source_key, sizeof source_key);
     rand_bytes(session_key, sizeof session_key);
     rand_bytes(inner, sizeof inner);  // (the ticket for the matchmaking server: unread, the game shows it nowhere)
-    login_keep(c->pid, c->ip);
+    c->wait_s = login_wait(body, n);
+    c->players = login_players(body, n);
+    login_keep(c->pid, c->ip, c->wait_s, c->players);
     Wr ticket = {0};  // (Kerberos: RC4, then its HMAC-MD5)
     w_bytes(&ticket, session_key, 32);
     w_u64(&ticket, SECURE_PID);
@@ -229,11 +257,14 @@ static void auth_login(NexConn *c, uint32_t call) {
     w_struct_end(&w, at);
     rmc_reply(c, 10, call, 6, &w);
     w_free(&w), w_free(&ticket);
-    LOG("[nex] %s logs in: player %llx\n", c->ip, (unsigned long long)c->pid);
+    if (c->wait_s)
+        LOG("[nex] %s logs in: player %llx (waits %d s for others%s)\n", c->ip, (unsigned long long)c->pid, c->wait_s,
+            c->players ? ", real players only" : "");
+    else LOG("[nex] %s logs in: player %llx\n", c->ip, (unsigned long long)c->pid);
 }
 
 static void secure_register(NexConn *c, uint32_t call) {
-    if (!c->pid) c->pid = login_claim(c->ip);
+    if (!c->pid) c->pid = login_claim(c->ip, &c->wait_s, &c->players);
     if (c->pid) LOG("[nex] player %llx opens its matchmaking connection\n", (unsigned long long)c->pid);
     else {  // (no login from there lately: an account of its own)
         c->pid = new_pid();
@@ -337,7 +368,7 @@ static void handle_rmc(NexConn *c, const uint8_t *d, size_t n) {
     Wr empty = {0};
     uint32_t arg_gid = m.body_len >= 4 ? rd32(m.body) : 0;
     switch (m.protocol << 16 | m.method) {
-    case 10 << 16 | 6: auth_login(c, m.call_id); break;
+    case 10 << 16 | 6: auth_login(c, m.call_id, m.body, m.body_len); break;
     case 11 << 16 | 1: secure_register(c, m.call_id); break;
     case 110 << 16 | 2:    // AcquireNexUniqueIdWithPassword (a save that has none yet: a new game's first time online)
     case 110 << 16 | 5: {  // GetAssociatedNexUniqueIdWithMyPrincipalId: UniqueIdInfo {u64 id, u64 password}

@@ -6,7 +6,6 @@
 #include <string.h>
 
 #include "glyphs.h"
-#include "hle/enemies.h"
 #include "hle.h"
 #include "input_bind.h"
 
@@ -31,29 +30,28 @@ Settings g_settings = {
     .hd_rumble = true,
     .check_updates = true,
     .player_name = "Player",
+    .online_server = ONLINE_SERVER_DEFAULT,
+    .bot_matches = BOTS_AUTO,
+    .match_wait = MATCH_WAIT_DEFAULT,
     .discord = true,
     .deadzone = {0.05f, 0.05f},
     .movie_audio = true,
     .show_fps = false,
     .frame_rate = 60,
     .vsync = true,
-    .hint_on_l3 = true,
     .crosshair = true,
     .texture_mods = true,
     .hdr_peak = 1000,
     .hdr_paper = 200,
     .hdr_hud = 100,
     .upscaler = UPSCALE_FSR1,
-    .gamecube = GC_LAYOUT_AUTO,
+    .gamecube = GC_LAYOUT_OFF,
     .gc_prev_scheme = -1,
     .res_lines = 2160,
     .fov = FOV_GAME,
     .weapon_fov = FOV_GAME,
-    .gyro = true,
     .aniso = 16,
-    .mouse_aim = true,
     .mouse_sens = 1.0f,
-    .wiimote = true,
     .wiimote_area = 0.5f,
     .wiimote_smooth = 0.3f,
     .suit_helmet = SUIT_COLOR_BLUE,  // (Custom starts from a blue helmet, red armor and a white body)
@@ -159,15 +157,30 @@ bool settings_on_steam_deck(void) {
 #endif
 }
 
-// The Deck's screen is 1280 x 800: the game's 16:9 image is 1280 x 720 at Match display. Its GPU shares the memory
-// bandwidth with the CPU, so the texture filtering comes down too, and SMAA stays off.
-void settings_steam_deck_preset(int fps) {
-    g_settings.frame_rate = fps == 30 ? 30 : 60;
-    g_settings.res_mode = fps == 30 ? RES_MATCH : RES_Q75;
-    g_settings.upscaler = UPSCALE_FSR1;
-    g_settings.antialias = AA_OFF;
-    g_settings.aniso = fps == 30 ? 4 : 2;
-    LOG("[settings] Steam Deck preset: %d fps\n", g_settings.frame_rate);
+// Metroid Prime's options, gone from the menu (user 2026-11-27, with its Steam Deck presets, Mods and Cheats tabs):
+// whatever an older bros35.ini says, they stay at these and aren't written back. The code behind most of them is
+// Metroid Prime's and finds nothing to act on in Super Mario Bros. 35; the gyro (the game's motion sensor), the Wii
+// Remote, the GameCube layout (Metroid's Classic controls on a GameCube controller) and the left stick's
+// straight-ahead snap would still act, so they're off.
+static void metroid_options_off(void) {
+    g_settings.hud = HUD_EDGES;
+    g_settings.crosshair = true;
+    g_settings.fov = g_settings.weapon_fov = FOV_GAME;
+    g_settings.skippable_cutscenes = false;
+    g_settings.suit_style = SUIT_ORIGINAL;
+    g_settings.gyro = false;
+    g_settings.mouse_aim = g_settings.mouse_invert = g_settings.mouse_flick_jump = false;
+    g_settings.mouse_sens = 1.0f;
+    g_settings.flick_stick = g_settings.legacy_sticks = g_settings.swap_map_sticks = false;
+    g_settings.straight_deg = 0;
+    g_settings.wiimote = false;
+    if (g_settings.button_icons == ICONS_WII) g_settings.button_icons = ICONS_AUTO;
+    g_settings.gamecube = GC_LAYOUT_OFF;
+    g_settings.gc_prev_scheme = -1;
+    g_settings.hint_seconds = 0;
+    g_settings.hint_on_l3 = false;
+    g_settings.inf_energy = g_settings.inf_missiles = g_settings.inf_power_bombs = g_settings.unlock_hard = false;
+    g_settings.cheats_on[0] = 0;
 }
 
 const char *settings_language_name(void) {
@@ -190,8 +203,7 @@ void settings_load(void) {
         LOG("[settings] primerecomp.ini renamed to %s\n", SETTINGS_FILE);
         f = fopen(SETTINGS_FILE, "r");
     }
-    if (!f) {  // (a first start: on a Steam Deck its steady 30 fps preset)
-        if (settings_on_steam_deck()) settings_steam_deck_preset(30);
+    if (!f) {  // (a first start)
         log_settings(true);
         return;
     }
@@ -294,6 +306,18 @@ void settings_load(void) {
         // (v0.0.6 and older: "face_layout = nintendo" was its default, written by every save - the labels now; its
         // "xbox", chosen, stays)
         else if (!strcmp(key, "face_layout")) { if (!strcmp(val, "xbox")) bind_load_face_buttons(FACE_XBOX); }
+        else if (!strcmp(key, "play_buttons")) {  // "jump, none, run, item": bottom, right, left, top (else: game)
+            static const char *const nm[PLAY_FACE_COUNT] = {"game", "jump", "run", "item", "none"};
+            const char *q = val;
+            for (int f = 0; f < 4; f++) {
+                while (*q == ' ' || *q == ',') q++;
+                int a = PLAY_FACE_GAME;
+                for (int i = 0; i < PLAY_FACE_COUNT; i++)
+                    if (!strncmp(q, nm[i], strlen(nm[i]))) a = i;
+                g_settings.play_face[f] = a;
+                while (*q && *q != ',') q++;
+            }
+        }
         else if (!strcmp(key, "gamecube_layout"))  // (anything else: auto)
             g_settings.gamecube = !strcmp(val, "off") ? GC_LAYOUT_OFF : !strcmp(val, "on") ? GC_LAYOUT_ON : GC_LAYOUT_AUTO;
         else if (!strcmp(key, "gamecube_prev_scheme")) g_settings.gc_prev_scheme = atoi(val) >= 0 && atoi(val) < 16 ? atoi(val) : -1;
@@ -320,13 +344,14 @@ void settings_load(void) {
         }
         else if (!strcmp(key, "menu_tip_seen")) g_settings.menu_tip_seen = atoi(val) != 0, tip_key = true;
         else if (!strcmp(key, "check_updates")) g_settings.check_updates = atoi(val) != 0;
-        else if (!strcmp(key, "enemies")) g_settings.enemies = enemy_mode_from_key(val);
+        // ("enemies": the Enemies setting, gone 2026-11-27 - an old line is dropped at the next save)
+        // (nextendo_app_id: Nextendo Network's, gone 2026-11-27 - an older file's is passed over)
         else if (!strcmp(key, "bot_matches"))
-            g_settings.bot_matches = !strcmp(val, "always") ? BOTS_ALWAYS : !strcmp(val, "never") ? BOTS_NEVER : BOTS_AUTO;
-        else if (!strcmp(key, "nextendo_app_id")) {
-            snprintf(g_settings.nextendo_app_id, sizeof g_settings.nextendo_app_id, "%s", val);
-            for (char *p = g_settings.nextendo_app_id; *p; p++)  // (one token: no spaces or control characters)
-                if ((unsigned char)*p <= ' ') { *p = 0; break; }
+            g_settings.bot_matches = !strcmp(val, "always") ? BOTS_ALWAYS : !strcmp(val, "never") ? BOTS_NEVER :
+                                     !strcmp(val, "players") ? BOTS_PLAYERS : BOTS_AUTO;
+        else if (!strcmp(key, "match_wait")) {
+            int w = atoi(val);
+            g_settings.match_wait = w < 1 ? MATCH_WAIT_DEFAULT : w > 300 ? 300 : w;
         }
         else if (!strcmp(key, "online_server")) {
             snprintf(g_settings.online_server, sizeof g_settings.online_server, "%s", val);
@@ -364,6 +389,7 @@ void settings_load(void) {
     if (g_settings.hdr_wide > HDR_WIDE_MAX) g_settings.hdr_wide = HDR_WIDE_MAX;
     if (g_settings.hdr_hud < HDR_HUD_MIN) g_settings.hdr_hud = HDR_HUD_MIN;
     if (g_settings.hdr_hud > HDR_HUD_MAX) g_settings.hdr_hud = HDR_HUD_MAX;
+    metroid_options_off();
     LOG("[settings] loaded %s\n", SETTINGS_FILE);
     log_settings(true);
     if (migrated) settings_save();
@@ -385,8 +411,8 @@ static void put(void *ctx, const char *fmt, ...) {
 
 static void write_settings(void *o) {
     put(o, "# bros35 settings (edited from the in-game menu: F1, or L3+R3 on a controller)\n");
+    // (Metroid Prime's options aren't written: metroid_options_off)
     put(o, "aspect = %s\n", g_settings.aspect == ASPECT_ORIGINAL ? "original" : "unlocked");
-    put(o, "hud = %s\n", g_settings.hud == HUD_MIDDLE ? "middle" : g_settings.hud == HUD_21_9 ? "21:9" : "edges");
     put(o, "pause = %s\n", g_settings.pause == PAUSE_MIDDLE ? "middle" : "fill");
     put(o, "fullscreen = %d\n", g_settings.fullscreen);
     put(o, "volume = %.2f\n", g_settings.volume);
@@ -396,7 +422,6 @@ static void write_settings(void *o) {
     put(o, "rumble = %d\nrumble_strength = %.2f\nhd_rumble = %d\n", g_settings.rumble, g_settings.rumble_strength,
             g_settings.hd_rumble);
     put(o, "deadzone_left = %.2f\ndeadzone_right = %.2f\n", g_settings.deadzone[0], g_settings.deadzone[1]);
-    put(o, "left_stick_straight = %d\n", g_settings.straight_deg);
     put(o, "movie_audio = %d\n", g_settings.movie_audio);
     put(o, "show_fps = %d\n", g_settings.show_fps);
     put(o, "frame_rate = %d\n", g_settings.frame_rate);
@@ -405,24 +430,9 @@ static void write_settings(void *o) {
     put(o, "texture_mods = %d\ndump_textures = %d\n", g_settings.texture_mods, g_settings.dump_textures);
     if (g_settings.mods_order[0]) put(o, "mods_order = %s\n", g_settings.mods_order);
     if (g_settings.mods_disabled[0]) put(o, "mods_disabled = %s\n", g_settings.mods_disabled);
-    if (g_settings.cheats_on[0]) put(o, "cheats_on = %s\n", g_settings.cheats_on);
     put(o, "hdr = %d\nhdr_peak_nits = %d\nhdr_paper_white_nits = %d\nhdr_wide_color = %d\nhdr_hud_brightness = %d\n",
         g_settings.hdr, g_settings.hdr_peak, g_settings.hdr_paper, g_settings.hdr_wide, g_settings.hdr_hud);
-    put(o, "fov = %d\nweapon_fov = %d\nskippable_cutscenes = %d\ngyro = %d\n", g_settings.fov, g_settings.weapon_fov,
-            g_settings.skippable_cutscenes, g_settings.gyro);
-    put(o, "crosshair = %d\n", g_settings.crosshair);
     put(o, "discord_status = %d\n", g_settings.discord);
-    put(o, "mouse_aim = %d\nmouse_sens = %.2f\nmouse_invert = %d\n", g_settings.mouse_aim, g_settings.mouse_sens,
-            g_settings.mouse_invert);
-    put(o, "mouse_flick_jump = %d\n", g_settings.mouse_flick_jump);
-    put(o, "flick_stick = %d\nlegacy_sticks = %d\nswap_map_sticks = %d\n", g_settings.flick_stick,
-            g_settings.legacy_sticks, g_settings.swap_map_sticks);
-    put(o, "hint_seconds = %d\nhint_on_l3 = %d\ninfinite_energy = %d\ninfinite_missiles = %d\ninfinite_power_bombs = %d\n",
-            g_settings.hint_seconds, g_settings.hint_on_l3, g_settings.inf_energy, g_settings.inf_missiles,
-            g_settings.inf_power_bombs);
-    put(o, "unlock_hard = %d\n", g_settings.unlock_hard);
-    put(o, "wiimote = %d\nwiimote_mid = %.4f %.4f\nwiimote_area = %.2f\nwiimote_smooth = %.2f\n", g_settings.wiimote,
-            g_settings.wiimote_mid[0], g_settings.wiimote_mid[1], g_settings.wiimote_area, g_settings.wiimote_smooth);
     if (g_settings.steam_controller_direct) put(o, "steam_controller_direct = 1\n");  // (written only when set)
     put(o, "upscaler = %s\n", g_settings.upscaler == UPSCALE_BILINEAR ? "bilinear" : g_settings.upscaler == UPSCALE_FSR3 ? "fsr3"
                              : g_settings.upscaler == UPSCALE_FSR4 ? "fsr4" : "fsr1");
@@ -439,28 +449,15 @@ static void write_settings(void *o) {
                                                          ? g_settings.face_buttons : FACE_LABELS]);
     put(o, "button_icons = %s\n", g_icons_names[g_settings.button_icons >= 0 && g_settings.button_icons < ICONS_COUNT
                                                          ? g_settings.button_icons : ICONS_AUTO]);
-    put(o, "gamecube_layout = %s\n", g_settings.gamecube == GC_LAYOUT_OFF ? "off" : g_settings.gamecube == GC_LAYOUT_ON ? "on" : "auto");
-    if (g_settings.gc_prev_scheme >= 0) put(o, "gamecube_prev_scheme = %d\n", g_settings.gc_prev_scheme);
     put(o, "language = %s\n", g_language_codes[g_settings.language > LANG_AUTO && g_settings.language < N_LANGUAGES
                                                      ? g_settings.language : LANG_AUTO]);
-    {
-        int st = g_settings.suit_style >= 0 && g_settings.suit_style < SUIT_STYLES ? g_settings.suit_style : SUIT_ORIGINAL;
-        char names[3][24];
-        const int idx[3] = {g_settings.suit_helmet, g_settings.suit_armor, g_settings.suit_body};
-        for (int k = 0; k < 3; k++) {  // (lower case: "sky blue")
-            snprintf(names[k], sizeof names[k], "%s", g_suit_color_names[idx[k] >= 0 && idx[k] < N_SUIT_COLORS ? idx[k] : 0]);
-            for (char *c = names[k]; *c; c++) if (*c >= 'A' && *c <= 'Z') *c += 32;
-        }
-        put(o, "suit_colors = %s\nsuit_helmet = %s\nsuit_armor = %s\nsuit_body = %s\n", g_suit_style_names[st], names[0],
-            names[1], names[2]);
-    }
     put(o, "menu_tip_seen = %d\n", g_settings.menu_tip_seen);
     put(o, "check_updates = %d\n", g_settings.check_updates);
     put(o, "player_name = %s\n", g_settings.player_name);
-    put(o, "nextendo_app_id = %s\n", g_settings.nextendo_app_id);
-    put(o, "enemies = %s\n", enemy_mode_key(g_settings.enemies));
-    put(o, "bot_matches = %s\n", g_settings.bot_matches == BOTS_ALWAYS ? "always" : g_settings.bot_matches == BOTS_NEVER ? "never" : "auto");
     put(o, "online_server = %s\n", g_settings.online_server);
+    put(o, "bot_matches = %s\n", g_settings.bot_matches == BOTS_ALWAYS ? "always" : g_settings.bot_matches == BOTS_NEVER ? "never" :
+                                 g_settings.bot_matches == BOTS_PLAYERS ? "players" : "auto");
+    put(o, "match_wait = %d\n", g_settings.match_wait);
     bind_settings_save(put, o);
 }
 

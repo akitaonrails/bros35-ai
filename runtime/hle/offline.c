@@ -2,9 +2,8 @@
 // 2021-03-31; these let the game start without them. Each returns what a console without the service would, or
 // success where the game only needs the call to work.
 #include "hle.h"
-#include "net/localnex.h"
-#include "net/nextendo.h"
-#include "net/tls.h"
+#include "net/online.h"
+#include "settings.h"
 
 // nn::ngc::ProfanityFilter: Initialize mounts the console's word list (system data), which a PC doesn't have, and
 // the SDK aborts when that fails. The game checks other players' names with it (online play only): with nothing
@@ -16,22 +15,31 @@ HLE_FUNC("_ZN2nn3ngc15ProfanityFilter10InitializeEPvmb", ngc_initialize) {
 HLE_FUNC("_ZN2nn3ngc15ProfanityFilter11SetMaskModeENS1_8MaskModeE", ngc_set_mask_mode) { c->x[0] = 0; }
 HLE_FUNC("_ZN2nn3ngc15ProfanityFilter8FinalizeEv", ngc_finalize) { c->x[0] = 0; }
 
-// nn::nifm (network connection). Online play goes through Nextendo Network (runtime/net/nextendo.h): signed in to it,
-// the game has a network; signed out, none - a console without internet (the nifm service isn't there: its SDK client
-// would follow a null object). Without a network the request is never accepted, and HandleNetworkRequestErrorResult,
-// which on a console shows the system's connection error, returns the "not available" result for the game to handle;
-// a notice says where to sign in.
+// nn::nifm (network connection). The game always has a network: online play goes to a bros35 server or, with none
+// set, to the bot matches' own server on this computer (runtime/net/online.h) - so the request is always accepted.
+// (HandleNetworkRequestErrorResult, which on a console shows the system's connection error, and the rest keep their
+// "not available" answer for when that changes.)
 #define NIFM_RESULT_NOT_AVAILABLE (110u | (3400u << 9))  // (nifm module 110: 2110-3400, "not connected")
-static bool net_online(void) { return local_match_active() || custom_server_active() || (tls_available() && nextendo_signed_in()); }
+static bool net_online(void) { return true; }
+static const char *net_where(void) {
+    static char s[160];
+    // (a server of the player's own isn't named: it may be their home's address, and logs go into bug reports)
+    static const char *const bots[] = {"Auto", "Always", "Never"};
+    bool dflt = !strcmp(g_settings.online_server, ONLINE_SERVER_DEFAULT);
+    if (!online_server_set()) snprintf(s, sizeof s, "bot matches on this computer (no bros35 server set)");
+    else snprintf(s, sizeof s, "%s%s (Bot matches %s, Wait for players %d s)",
+                  dflt ? "the default bros35 server " : "a bros35 server the player set", dflt ? ONLINE_SERVER_DEFAULT : "",
+                  bots[(unsigned)g_settings.bot_matches < 3 ? g_settings.bot_matches : 0], g_settings.match_wait);
+    return s;
+}
 HLE_FUNC("_ZN2nn4nifm10InitializeEv", nifm_initialize) {
-    if (net_online()) LOG("[net] network: online through Nextendo Network\n");
-    else LOG("[offline] nifm: no network for the game (not signed in to Nextendo Network)\n");
+    LOG("[net] network: online play on %s\n", net_where());
     c->x[0] = 0;
 }
 HLE_FUNC("_ZN2nn4nifm18IsNetworkAvailableEv", nifm_available) { c->x[0] = net_online(); }
 HLE_FUNC("_ZN2nn4nifm20SubmitNetworkRequestEv", nifm_submit) {
     (void)c;
-    LOG("[net] network request: %s\n", net_online() ? "accepted (Nextendo Network)" : "no network (not signed in to Nextendo Network)");
+    LOG("[net] network request: accepted\n");
 }
 HLE_FUNC("_ZN2nn4nifm22IsNetworkRequestOnHoldEv", nifm_on_hold) { c->x[0] = 0; }
 // (the account service's own check before it fetches the identity token: nn::account::detail::
@@ -41,11 +49,6 @@ HLE_FUNC("_ZN2nn4nifm28IsAnyInternetRequestAcceptedENS0_8ClientIdE", nifm_any_ac
 // (what a game calls to have the console show its connection error: the player asked for something online)
 HLE_FUNC("_ZN2nn4nifm31HandleNetworkRequestErrorResultEv", nifm_handle_error) {
     bool on = net_online();
-    if (!on) {
-        extern void menu_notice(const char *text, double seconds);
-        menu_notice(tls_available() ? "Online play: sign in to Nextendo Network in the menu (F1) > Gameplay > Online."
-                                    : "Online play isn't in this build.", 8);
-    }
     c->x[0] = on ? 0 : NIFM_RESULT_NOT_AVAILABLE;
 }
 // ProxySetting: no proxy (its first field, "enabled", false; the rest is ignored then)
@@ -54,7 +57,7 @@ HLE_FUNC("_ZN2nn4nifm22GetCurrentProxySettingEPNS0_12ProxySettingE", nifm_proxy)
     if (c->x[0]) ST8(c->x[0], 0);
     c->x[0] = 0;
 }
-// this PC's address on the way to Nextendo's servers (the game reports it for peer-to-peer setups)
+// this PC's address on the way out (the game reports it for peer-to-peer setups)
 HLE_FUNC("_ZN2nn4nifm26GetCurrentPrimaryIpAddressEP7in_addr", nifm_ip) {
     uint32_t ip = net_online() ? net_local_ipv4() : 0;
     if (c->x[0]) ST32(c->x[0], ip);

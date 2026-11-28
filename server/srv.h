@@ -42,6 +42,7 @@ typedef int hsock;
 #include "server.h"
 
 #define MAX_PLAYERS 34  // real players in one match: the 35th place is the server's own (player 0, the match's host)
+#define MAX_WAIT_S 300  // the longest a player's own wait for others can be (its login: nex.c login_wait)
 
 // ---------------------------------------------------------------- util.c
 // a log line: to the console and the log file, with the clock time and the seconds since the start (or to
@@ -145,6 +146,8 @@ void *nex_conn_thread(void *arg);  // (arg: an Accepted, freed)
 void nex_ref(NexConn *c);
 void nex_unref(NexConn *c);
 uint64_t nex_pid(const NexConn *c);
+bool nex_players_only(const NexConn *c);  // the player wants real players only (its login): no bots in its lobby
+int nex_wait_s(const NexConn *c);  // the player's own wait for others (its login), seconds; 0: the server's own
 // a NotificationEvent to the game (revision 1 with a map of strings when kv_n)
 void nex_notify(NexConn *c, uint64_t source, uint32_t type, uint64_t p1, uint64_t p2, const char *str, uint64_t p3,
                 const char *const *kv, int kv_n);
@@ -154,12 +157,14 @@ void nex_notify(NexConn *c, uint64_t source, uint32_t type, uint64_t p1, uint64_
 uint32_t lobby_join(NexConn *c);                 // the open lobby (a new one if none): its gathering id
 void lobby_leave(NexConn *c, bool disconnected);  // (a player that leaves the lobby before its match)
 int gathering_pids(uint32_t gid, uint64_t out[35]);  // a gathering's participants: so far, or the match's 35
+int lobby_waiting(void);  // players in a lobby still taking others (conn.c's status answer)
 void lobby_start(void);                          // (the thread that hands players off and closes lobbies)
 
 // ---------------------------------------------------------------- match.c: the relay and the matches on it
 typedef struct Match Match;
 void *relay_conn_thread(void *arg);  // (arg: an Accepted, freed)
 // a match for a closed lobby's players (pids, relay tokens); out: the bots' accounts, how many
-int match_create(uint32_t gid, int n, const uint64_t *pids, const char (*tokens)[48], uint64_t *bot_pids);
+// (no_bots: real players only - the other places are out at GO, nothing played for them)
+int match_create(uint32_t gid, int n, const uint64_t *pids, const char (*tokens)[48], uint64_t *bot_pids, bool no_bots);
 int match_pids(uint32_t gid, uint64_t out[35]);  // the match's 35 players (0: no such match)
 void match_tick_all(void);                       // (lobby.c, every 100 ms: start handshakes, end matches)

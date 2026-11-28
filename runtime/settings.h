@@ -6,7 +6,17 @@
 enum { ASPECT_UNLOCKED = 0, ASPECT_ORIGINAL = 1 };
 // The player's name (Settings.player_name): at most as many characters as a Switch nickname, 10
 #define PLAYER_NAME_MAX 10
-enum { BOTS_AUTO = 0, BOTS_ALWAYS = 1, BOTS_NEVER = 2 };
+// The bros35 server 35-Player Battle plays on unless the player sets another (Settings.online_server; the menu's
+// Reset server puts this back): the user's own on Google Cloud (server/cloud/DEPLOY.md; 2026-11-27, before that
+// their Raspberry Pi at home)
+#define ONLINE_SERVER_DEFAULT "34.66.199.179"
+// Bot matches (Settings.bot_matches; runtime/net/localnex.c local_match_decide): where 35-Player Battle plays when a
+// bros35 server is set - Auto: the server when someone is waiting there, else bots on this computer; Always: bots on
+// this computer; Never: the server
+enum { BOTS_AUTO = 0, BOTS_ALWAYS = 1, BOTS_NEVER = 2, BOTS_PLAYERS = 3 };  // (Players only: the server, no bots)
+// Wait for players (Settings.match_wait): how long the player waits for others on the bros35 server before its bots
+// fill the empty places, in seconds (the server reads it from the game's login: server/nex.c login_wait)
+#define MATCH_WAIT_DEFAULT 60
 // Where the HUD's side pieces go in a window wider than 16:9 (runtime/nvn/vulkan/exec.c hud_side): the window's
 // edges, a 21:9 frame's (on 32:9: nearer the middle), or the middle 16:9 as the game draws them
 enum { HUD_EDGES = 0, HUD_21_9 = 1, HUD_MIDDLE = 2 };
@@ -28,6 +38,10 @@ enum { AA_OFF = 0, AA_SMAA = 1 };
 // by the bindings (by position); Nintendo = by position everywhere, as on a Switch; Xbox = A at the bottom everywhere
 // (the bindings swapped: runtime/hle/bindings.c)
 enum { FACE_LABELS = 0, FACE_NINTENDO = 1, FACE_XBOX = 2, FACE_COUNT };
+// In play, each face button (Settings.play_face, by position: SDL's south / east / west / north) - runtime/hle/
+// playpad.c: as the game (its bindings), or Jump / Run (the game's own jump / dash buttons), the item roulette (X), or
+// nothing
+enum { PLAY_FACE_GAME = 0, PLAY_FACE_JUMP, PLAY_FACE_RUN, PLAY_FACE_ITEM, PLAY_FACE_NONE, PLAY_FACE_COUNT };
 // GameCube layout (Controls tab; runtime/hle/bindings.c, game.c): a GameCube controller plays as Metroid Prime did on
 // the GameCube - bindings of its own, the game's Classic scheme, GameCube button icons. Auto: when the controller is one
 // (SDL's GameCube type: the Wii U adapter, Switch 2's GameCube controller); On: whatever the controller
@@ -143,20 +157,19 @@ typedef struct {
     int language;        // LANG_AUTO or an index into g_language_codes: the game's text language
     int face_buttons;    // FACE_*: what A / B / X / Y are in menus and in play (set through bind_set_face_buttons: it
                          // swaps the bindings going to or from Xbox)
+    int play_face[4];    // PLAY_FACE_*: the bottom / right / left / top face buttons in play (all PLAY_FACE_GAME: the
+                         // bindings) - the Controls page's diamond
     int button_icons;    // ICONS_* (runtime/glyphs.h): the game's button prompts drawn as this controller's, or Auto:
                          // whichever was used last (runtime/hle/glyphs.c)
     int gamecube;        // GC_LAYOUT_*: the GameCube layout's on (runtime/hle/bindings.c bind_gamecube_active)
     int gc_prev_scheme;  // the game's control scheme before the GameCube layout made it Classic (-1: none to restore)
     bool menu_tip_seen;  // the start screen's one-time "how to open the menu" note was shown (first PLAY ever)
     bool check_updates;  // the start screen asks GitHub for a newer release (runtime/update.c; Settings > Prelaunch)
-    char nextendo_app_id[96];  // bros35's application id on Nextendo Network (nextendo.network/developers): every
-                               // request to its account API names it (runtime/net/nextendo.c)
-    int enemies;      // the courses' enemies (runtime/hle/enemies.h): ENEMIES_NORMAL, ENEMIES_PARTY or one kind each -
-                      // in Course Practice and bot matches; battles against other players keep the courses' own
-    int bot_matches;  // 35-Player Battle against 34 bots (runtime/net/localnex.c): BOTS_AUTO (when signed out, or
-                      // nobody else is playing on Nextendo), BOTS_ALWAYS, BOTS_NEVER
-    char online_server[128];  // host[:port] of a bros35 server (bros35-server, docs/server.md) to play on instead of
-                              // Nextendo: online without a Nextendo account. Empty: Nextendo Network / bot matches
+    char online_server[128];  // host[:port] of the bros35 server (bros35-server, docs/server.md) 35-Player Battle plays
+                              // on (runtime/net/online.h); ONLINE_SERVER_DEFAULT unless changed. Empty: a match
+                              // against 34 bots on this computer (runtime/net/localnex.c)
+    int bot_matches;  // BOTS_*: with a bros35 server set, whether a battle plays there or against bots here
+    int match_wait;   // seconds the player waits for others on the bros35 server before bots fill the rest
     char player_name[40];  // the profile's nickname the game shows (runtime/services/acc.c): up to PLAYER_NAME_MAX
                            // characters, UTF-8; "Player" by default
     bool discord;        // the Discord app on this computer shows the game on the player's profile: the world, the item
@@ -174,7 +187,6 @@ void settings_fix_player_name(char *name, size_t cap);
 bool settings_on_steam_deck(void);
 // The Video tab's Steam Deck presets (also a Deck's first start, with no settings file yet): 30 = a steady 30 fps at
 // the screen's resolution, 60 = 60 fps from 75% of it with FSR 1
-void settings_steam_deck_preset(int fps);
 // The language code to serve the game ("es", "en-US", ...): the setting, or the host locale for LANG_AUTO
 const char *settings_language(void);
 // That code's name for the menu ("Spanish")

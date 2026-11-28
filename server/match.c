@@ -16,9 +16,10 @@ void match_unref(Match *m) {
     free(m);
 }
 
-int match_create(uint32_t gid, int n, const uint64_t *pids, const char (*tokens)[48], uint64_t *bot_pids) {
+int match_create(uint32_t gid, int n, const uint64_t *pids, const char (*tokens)[48], uint64_t *bot_pids, bool no_bots) {
     Match *m = calloc(1, sizeof *m);
     m->gid = gid;
+    m->no_bots = no_bots;
     pthread_mutex_init(&m->lk, NULL);
     m->refs = 1;  // (the list's)
     m->created_ms = mono_ms();

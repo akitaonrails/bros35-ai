@@ -18,10 +18,10 @@ extern "C" {
 
 // A bros35 server (bros35-server, docs/server.md; Settings.online_server): its game server listens on this port by
 // default and its relay on the next one. It advertises the same 10.53.53.x addresses as the game's own, which
-// nextendo.c custom_server_map_connect sends to it.
+// online.c custom_server_map_connect sends to it.
 #define SERVER_DEFAULT_PORT 42400
 
-// a bot match is what the game's online mode plays now (instead of Nextendo Network)
+// a bot match is what the game's online mode plays now (no bros35 server set)
 bool local_match_active(void);
 // decides it for the online session starting now (the game looking up its game server)
 void local_match_decide(void);

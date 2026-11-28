@@ -168,6 +168,22 @@ GAMELIB_LDFLAGS := -shared -fuse-ld=lld $(B)/bros35.dll.a
 GAMELIB_SHARED := -shared  # (+ the import library: runtime/gamebuild.c)
 endif
 
+# zstd, for a .nup game package's packed files (runtime/nup.c, Setup): MSYS2's mingw-w64-ucrt-x86_64-zstd, Ubuntu's
+# libzstd-dev, Homebrew's zstd - linked in statically. Without it (Android, or not installed) a build reads only a .nup
+# whose files aren't packed, and Setup says so for one that is.
+ifeq ($(PLATFORM),windows)
+ZSTD_LIB ?= $(if $(wildcard /ucrt64/lib/libzstd.a $(if $(DEPS),$(DEPS)/lib/libzstd.a)),-l:libzstd.a)
+else ifneq ($(PLATFORM),android)
+ZSTD_A   ?= $(firstword $(wildcard $(if $(DEPS),$(DEPS)/lib/libzstd.a) /usr/lib/$(ARCH)-linux-gnu/libzstd.a \
+                /usr/lib/libzstd.a $(if $(filter macos,$(PLATFORM)),/opt/homebrew/lib/libzstd.a /usr/local/lib/libzstd.a)))
+ZSTD_LIB ?= $(ZSTD_A)
+NUP_FLAGS := $(if $(ZSTD_A),-I$(dir $(ZSTD_A))../include)
+endif
+ifneq ($(ZSTD_LIB),)
+LDFLAGS  += $(ZSTD_LIB)
+NUP_FLAGS += -DHAVE_ZSTD
+endif
+
 # GAMELIB_ID: what the game code library is built from (the generator, the headers it is compiled against, the
 # flags). A library with another id is rebuilt by the start screen, never loaded. Their text is hashed: any edit to
 # these files, a comment too, has every player recompile the game (minutes; longer on a Steam Deck) after updating.
@@ -188,6 +204,7 @@ SRV_SRC  := $(filter-out server/main.c,$(wildcard server/*.c))
 SRV_OBJ  := $(patsubst server/%.c,$(B)/srv/%.o,$(SRV_SRC))
 RTFLAGS  := -O2 -g -fno-strict-aliasing -Wall -Wno-unused-function -Iruntime -Iruntime/nvn $(DEPINC) $(OSFLAGS) $(WINDOWFLAG)
 CXXFLAGS := -O2 -g -std=c++17 -I$(IMGUI) -I$(IMGUI)/backends -Iruntime -Iruntime/nvn $(DEPINC) $(WINDOWFLAG)
+$(B)/rt/nup.o: RTFLAGS += $(NUP_FLAGS)
 
 all: $(EXE) $(if $(GEN_SRC),$(GAMELIB))
 

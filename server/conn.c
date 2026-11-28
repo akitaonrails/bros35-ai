@@ -214,6 +214,17 @@ bool conn_ws_accept(Conn *c, char *path, size_t pn) {
         size_t used = (size_t)(end + 4 - req);
         end[2] = 0;  // (the headers alone)
         char key[128] = "", proto[64] = "", p[256] = "";
+        if (!strncmp(req, "GET /status ", 12) && !header(req, "Sec-WebSocket-Key", key, sizeof key)) {
+            // A bros35 game asking whether anyone is waiting for a match here (its Bot matches setting, Auto:
+            // runtime/net/online.c online_server_waiting) - answered, then closed
+            char body[64], resp[256];
+            int bl = snprintf(body, sizeof body, "{\"waiting\":%d}", lobby_waiting());
+            int rl = snprintf(resp, sizeof resp,
+                              "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: %d\r\n"
+                              "Connection: close\r\n\r\n%s", bl, body);
+            send(c->s, resp, rl, SEND_FLAGS);
+            return false;
+        }
         if (strncmp(req, "GET ", 4) || !header(req, "Sec-WebSocket-Key", key, sizeof key)) return false;
         sscanf(req + 4, "%255s", p);
         snprintf(path, pn, "%s", p);

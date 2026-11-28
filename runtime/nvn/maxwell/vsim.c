@@ -1,6 +1,7 @@
 // CPU run of a simple vertex shader: where a draw's vertices land on screen, without the GPU.
 // Only straight-line shaders made of attribute loads / stores, float MOV / ADD / MUL / FMA and EXIT, none
-// predicated: the shaders that put HUD pieces on screen (a matrix from a constant buffer times the vertex position).
+// predicated except register writes the position doesn't read: the shaders that put HUD pieces on screen (a matrix
+// from a constant buffer times the vertex position).
 // Anything else is refused at build time. The instruction encodings are read as translate.c reads them.
 #include <math.h>
 #include <stdlib.h>
@@ -50,6 +51,10 @@ VsSim *maxwell_vsim_build(const uint8_t *blob, size_t max_size) {
     VsSim *s = calloc(1, sizeof *s + (n + 1) * sizeof(VsOp));
     bool pos = false;
     unsigned pos_mask = 0;  // the position's components stored so far (x y z w)
+    // Registers a predicated write was skipped for (their value unknown here): an op reading one refuses the shader.
+    // (Super Mario Bros. 35's untextured quads - its tile and bar fills - set their color registers under a flag between
+    // the position's stores; the position never reads them)
+    uint8_t skipped[256] = {0};
     for (size_t i = 0; i < n; i++) {
         if (i % 4 == 0) continue;  // (scheduling word)
         uint64_t w = code[i];
@@ -69,16 +74,17 @@ VsSim *maxwell_vsim_build(const uint8_t *blob, size_t max_size) {
             OPM(0x4bb0000000000000ull, 0xfff0000000000000ull) || OPM(0x36b0000000000000ull, 0xfef0000000000000ull))
             continue;
         if (pr == 7 && prn) continue;  // @!PT: never runs
-        if (pr != 7) goto refuse;      // (predicated)
+        bool cond = pr != 7;           // (predicated: only a register write may be, skipped - see below)
         VsOp *o = &s->ops[s->nops];
         memset(o, 0, sizeof *o);
         o->d = (uint8_t)bits(w, 0, 8), o->a = (uint8_t)bits(w, 8, 8);
         if (OPM(0xe300000000000000ull, 0xfff0000000000000ull)) {  // EXIT
-            if (bits(w, 0, 5) != 15) goto refuse;
+            if (cond || bits(w, 0, 5) != 15) goto refuse;
             o->kind = V_EXIT;
             s->nops++;
             break;
         } else if (OPM(0xefd8000000000000ull, 0xfff8000000000000ull) || OPM(0xeff0000000000000ull, 0xfff8000000000000ull)) {
+            if (cond) goto refuse;
             bool load = OPM(0xefd8000000000000ull, 0xfff8000000000000ull);  // ALD / AST
             o->kind = load ? V_ALD : V_AST;
             o->n = (uint8_t)(1 + bits(w, 47, 2));
@@ -135,6 +141,19 @@ VsSim *maxwell_vsim_build(const uint8_t *blob, size_t max_size) {
             goto refuse;
         }
         if (o->kind >= V_FADD && bits(w, 47, 1)) goto refuse;  // (.CC)
+        if (cond) {  // (MOV / FADD / FMUL / FFMA under a predicate: not run here, its register unknown from now on)
+            if (o->d != RZ) skipped[o->d] = 1;
+            continue;
+        }
+        bool alu = o->kind == V_MOV || o->kind == V_FADD || o->kind == V_FMUL || o->kind == V_FFMA;
+        if (alu && ((o->kind != V_MOV && skipped[o->a]) || (o->bk == O_REG && skipped[o->b & 0xFF]) ||
+                    (o->kind == V_FFMA && o->ak == O_REG && skipped[o->c & 0xFF])))
+            goto refuse;
+        for (int c = 0; o->kind == V_AST && c < o->n; c++)
+            if (o->d + c < RZ && skipped[o->d + c]) goto refuse;
+        for (int c = 0; o->kind == V_ALD && c < o->n; c++)  // (written: known again)
+            if (o->d + c < RZ) skipped[o->d + c] = 0;
+        if (alu && o->d != RZ) skipped[o->d] = 0;
         if (o->bk == O_CBUF) s->cbuf_mask |= 1u << (o->b >> 16);
         if (o->ak == O_CBUF) s->cbuf_mask |= 1u << (o->c >> 16);
         s->nops++;

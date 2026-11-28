@@ -151,9 +151,15 @@ void glyphs_frame(void) {  // what the icons depend on: the set, the bindings, m
         if (k > 0 && k < SDL_SCANCODE_COUNT) menu_for[i ? BIND_B : BIND_A] = k;
     }
     int16_t pad_now[BIND_PAD_COUNT], key_now[BIND_PAD_COUNT], mod_now[BIND_PAD_COUNT][BIND_MODS] = {{0}};
+    extern int playpad_host_for(int sw);  // runtime/hle/playpad.c
     for (int i = 0; i < BIND_PAD_COUNT; i++) {
         pad_now[i] = menu && (g_settings.face_buttons == FACE_LABELS || bind_gamecube_active()) && i <= BIND_Y
                          ? (int16_t)bind_label_host(i) : g_bind_pad[i];
+        // in play, the Controls page's diamond (the face buttons' Jump / Run / Item): the face button doing what this
+        // one does - or, none of them doing it, a binding that isn't a face button (none: "?")
+        int ph = !menu && !bind_gamecube_active() ? playpad_host_for(i) : -2;
+        if (ph >= 0) pad_now[i] = (int16_t)ph;
+        else if (ph == -1 && g_bind_pad[i] >= 0 && g_bind_pad[i] <= SDL_GAMEPAD_BUTTON_NORTH) pad_now[i] = -1;
         int k = g_bind_key[i];
         if (menu && menu_for[i]) k = menu_for[i];
         else if (menu && input_menu_key(k) >= 0) k = 0;  // (none: the game's own icon)

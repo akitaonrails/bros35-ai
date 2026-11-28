@@ -19,8 +19,6 @@ uint64_t rt_course_open(uint64_t flags) {
 // the only mode this manager runs) goes straight to playing the course: state 4, step 0, its timer reset.
 int rt_practice_offline(uint64_t manager) {
     if (LD32(manager + 0x80) != 3) return 0;
-    extern bool g_match_online;  // (runtime/net/localnex.c: no other players here - the Enemies setting applies)
-    g_match_online = false;
     ST32(manager + 0x84, 4);
     ST32(manager + 0x88, 0);
     ST32(manager + 0xb0, 0);

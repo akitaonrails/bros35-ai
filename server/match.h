@@ -83,6 +83,7 @@ struct Match {
     uint64_t next_attack[35], next_retarget[35], hit_ms[35], due_ko[35];
     int hits[35], hit_by[35], due_killer[35];
     bool bots_thread;
+    bool no_bots;  // (real players only: the places nobody took are out at GO - bots.c bots_go; no runs replayed)
     // recorded runs (ghosts.c)
     Ghost *ghosts[34];
     int nghosts;
