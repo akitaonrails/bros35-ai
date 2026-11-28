@@ -81,6 +81,11 @@ static void rt_remote_waiting(Cpu *c) {
             LOG("[ghosts] player %d frame %u: Mario %02x %02x, waiting %d, dead %d\n", id, fr, LD8(mario + 0x188),
                 LD8(mario + 0x189), (int)(c->x[0] & 1), LD8(self + 0x158));
         frame_was[id] = fr;
+        static uint8_t dead_was[35], ko_was[35];
+        uint8_t dd = LD8(self + 0x158), ko = LD8(mario + 0x189) & 0x08;
+        if (log && (dd != dead_was[id] || ko != ko_was[id]))
+            LOG("[ghosts] player %d frame %u: Dead taken %d, Mario knocked out %d\n", id, fr, dd, ko != 0);
+        dead_was[id] = dd, ko_was[id] = ko;
     }
     if (!(c->x[0] & 1)) return;
     if (LD8(self + 0xb4)) return;  // (not playing yet)
