@@ -296,10 +296,12 @@ static bool send_status(const char *details, const char *state, int party, long 
     json_escape(d, sizeof d, details);
     json_escape(s, sizeof s, state);
     if (party > 0) snprintf(pt, sizeof pt, "\"party\":{\"size\":[%d,35]},", party);
+    // (a button under the status - "Join the Discord", bros35's server - for whoever sees it on the profile)
     snprintf(j, sizeof j,
              "{\"cmd\":\"SET_ACTIVITY\",\"args\":{\"pid\":%d,\"activity\":{\"details\":\"%s\",%s%s%s%s"
-             "\"timestamps\":{\"start\":%lld}}},\"nonce\":\"%d\"}",
-             self_pid(), d, *s ? "\"state\":\"" : "", s, *s ? "\"," : "", pt, start_ms, nonce);
+             "\"timestamps\":{\"start\":%lld},\"buttons\":[{\"label\":\"Join the Discord\",\"url\":\"%s\"}]}},"
+             "\"nonce\":\"%d\"}",
+             self_pid(), d, *s ? "\"state\":\"" : "", s, *s ? "\"," : "", pt, start_ms, BROS35_DISCORD_INVITE, nonce);
     return send_frame(OP_FRAME, j);
 }
 
