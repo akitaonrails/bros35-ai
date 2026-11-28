@@ -152,6 +152,12 @@ int nex_wait_s(const NexConn *c);  // the player's own wait for others (its logi
 void nex_notify(NexConn *c, uint64_t source, uint32_t type, uint64_t p1, uint64_t p2, const char *str, uint64_t p3,
                 const char *const *kv, int kv_n);
 
+// ---------------------------------------------------------------- ranking.c: Coin Ranking (NEX Ranking2, 122)
+// A Ranking2 call by player pid: its answer's body in out -> 0, or a NEX error code (who: for the log)
+uint32_t ranking_call(uint64_t pid, uint32_t method, const uint8_t *body, size_t n, Wr *out, const char *who);
+int32_t ranking_season(void);  // (this week's: seasons run Monday to Monday, 00:00 UTC)
+bool ranking_http_allowed(const char *ip);  // (POST /ranking: at most 120 calls a minute from one address)
+
 // ---------------------------------------------------------------- lobby.c: players waiting for a match
 #define RENDEZVOUS_PID 257049437023956657ull  // (Quazal Rendez-Vous: the sender of the relay hand-off)
 uint32_t lobby_join(NexConn *c);                 // the open lobby (a new one if none): its gathering id

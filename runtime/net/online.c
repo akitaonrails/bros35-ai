@@ -10,6 +10,7 @@
 #include "../rt.h"
 #include "../settings.h"
 #include "localnex.h"
+#include "../../server/server.h"
 
 #ifdef _WIN32
 #include <winsock2.h>
@@ -267,3 +268,44 @@ bool online_redirect(const char *host, char *ip, size_t n) {
     snprintf(ip, n, "%s", LOCAL_NEX_IP_TEXT);  // (none set: a bot match, the game's own server on this computer)
     return true;
 }
+
+// ---------------------------------------------------------------- the player's id
+// A random secret made once per install (bros35-player.id next to the settings file: bros35.ini's folder), sent with
+// the player's login and with its Coin Ranking calls: a bros35 server makes the same account number of it every
+// session (server/server.h pid_of_id), so the player keeps its place in Coin Ranking. It names nobody; deleting the
+// file makes the player someone new.
+static char g_player_id[33];
+static void player_id_load(void) {
+    char path[1100] = "bros35-player.id";
+    const char *ini = getenv("LARECOMP_SETTINGS");  // (runtime/settings.c: test runs keep their own)
+    if (ini && *ini) {
+        const char *s = strrchr(ini, '/'), *b = strrchr(ini, '\\');
+        if (b > s) s = b;
+        if (s) snprintf(path, sizeof path, "%.*s/bros35-player.id", (int)(s - ini), ini);
+    }
+    FILE *f = fopen(path, "r");
+    char id[40] = "";
+    if (f) {
+        if (!fgets(id, sizeof id, f)) id[0] = 0;
+        fclose(f);
+    }
+    id[strcspn(id, "\r\n")] = 0;
+    if (!pid_of_id(id)) {  // (none yet, or not one: a new one)
+        extern void rand_bytes(void *out, size_t n);  // (server/util.c: the system's random numbers)
+        uint8_t r[16];
+        rand_bytes(r, sizeof r);
+        for (int i = 0; i < 16; i++) snprintf(id + 2 * i, 3, "%02x", r[i]);
+        f = fopen(path, "w");
+        if (f) fprintf(f, "%s\n", id), fclose(f);
+        LOG("[net] this player's id for bros35 servers: made (%s)\n", f ? "kept in bros35-player.id" : "not kept: the "
+            "folder can't be written");
+    }
+    snprintf(g_player_id, sizeof g_player_id, "%s", id);
+    LOG("[net] this player's account on bros35 servers: %llx\n", (unsigned long long)pid_of_id(g_player_id));
+}
+const char *online_player_id(void) {
+    static pthread_once_t once = PTHREAD_ONCE_INIT;
+    pthread_once(&once, player_id_load);
+    return g_player_id[0] ? g_player_id : NULL;
+}
+uint64_t online_player_pid(void) { return pid_of_id(online_player_id()); }

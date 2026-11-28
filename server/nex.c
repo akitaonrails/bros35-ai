@@ -21,6 +21,10 @@ struct NexConn {
     int wait_s;    // (how long the player waits for others before bots fill its lobby: 0 the server's own)
     bool players;  // (real players only: its lobby gets no bots - lobby.c)
     char ip[48];
+    // the round it started (StartRound): its personal data category, report summary mode and event - given back as
+    // it asked (GetStartRoundParam). Super Mario Bros. 35 asks for mode 1, event 100: its Coin Ranking's category
+    uint32_t round_category, round_event;
+    uint8_t round_mode;
 };
 
 void nex_ref(NexConn *c) { atomic_fetch_add(&c->refs, 1); }
@@ -208,6 +212,20 @@ static int login_wait(const uint8_t *body, size_t n) {
     }
     return 0;
 }
+// The player's account: ";id=<32 hex digits>" in the same token, its game's secret id (runtime/net/online.c) - the
+// same account every session, which Coin Ranking needs (ranking.c). Without one, a new account each login.
+static uint64_t login_id(const uint8_t *body, size_t n) {
+    static const char mark[] = ";id=";
+    size_t ml = sizeof mark - 1;
+    for (size_t i = 0; i + ml + 32 <= n; i++) {
+        if (memcmp(body + i, mark, ml)) continue;
+        char id[33];
+        memcpy(id, body + i + ml, 32), id[32] = 0;
+        return pid_of_id(id);
+    }
+    return 0;
+}
+
 // Real players only (Bot matches: Players only): ";players=1" after the wait in the same token
 static bool login_players(const uint8_t *body, size_t n) {
     static const char mark[] = ";players=1";
@@ -225,7 +243,8 @@ static void auth_login(NexConn *c, uint32_t call, const uint8_t *body, size_t n)
         rmc_error(c, 10, call, 0x80010006);  // (Core::AccessDenied)
         return;
     }
-    c->pid = g_cfg.login_pid ? g_cfg.login_pid : new_pid();  // (a game's own server: the player's account)
+    uint64_t by_id = g_cfg.login_pid ? 0 : login_id(body, n);
+    c->pid = g_cfg.login_pid ? g_cfg.login_pid : by_id ? by_id : new_pid();  // (a game's own server: the player's)
     uint8_t source_key[32], session_key[32], inner[16];
     rand_bytes(source_key, sizeof source_key);
     rand_bytes(session_key, sizeof session_key);
@@ -362,11 +381,77 @@ static void pid_list(NexConn *c, int proto, uint32_t call, uint32_t method, uint
     w_free(&w);
 }
 
+// A Ranking2 call: the bros35 server's for a game's own server (g_cfg.ranking_call), else (or when that can't be
+// reached) this server's own
+static uint32_t ranking_route(NexConn *c, uint32_t method, const uint8_t *body, size_t n, Wr *w) {
+    if (g_cfg.ranking_call) {
+        uint8_t *out = NULL;
+        size_t on = 0;
+        uint32_t err = 0;
+        if (g_cfg.ranking_call(method, body, n, &out, &on, &err)) {
+            if (!err && out) w_bytes(w, out, on);
+            free(out);
+            return err;
+        }
+    }
+    return ranking_call(c->pid, method, body, n, w, c->ip);
+}
+
+// A game's report on its match (EndRound, EndRoundWithPartialReport: MatchmakeRefereeEndRoundParam {round,
+// List<MatchmakeRefereePersonalRoundResult {pid, flag, win/loss, rating change, qBuffer, u8, u32}>}). Super Mario
+// Bros. 35 puts each player's place in the u8 and the coins that player earned in the battle (collected, and the
+// place's bonus - what goes into its coins: seen 2026-11-28, two wins of 3600 took 656 to 7856) in the u32. The
+// player's own entry, in the round of its Coin Ranking event (StartRound: event 100), is its score there.
+static void round_report(NexConn *c, const uint8_t *b, size_t n) {
+    if (!c->round_event || n < 5 + 8 + 4) return;
+    uint32_t count = rd32(b + 5 + 8);
+    size_t at = 5 + 12;
+    for (uint32_t i = 0; i < count && i < 64 && at + 5 <= n; i++) {
+        size_t len = rd32(b + at + 1), e = at + 5;
+        if (e + len > n || len < 8 + 12 + 2) break;
+        uint64_t pid = (uint64_t)rd32(b + e) | (uint64_t)rd32(b + e + 4) << 32;
+        size_t q = e + 20, ql = (size_t)b[q] | (size_t)b[q + 1] << 8;
+        if (pid == c->pid && q + 2 + ql + 5 <= e + len) {
+            uint8_t place = b[q + 2 + ql];
+            uint32_t coins = rd32(b + q + 2 + ql + 1);
+            LOG("[ranking] %s: player %llx's report: place %u, %u coins (event %u)\n", c->ip, (unsigned long long)pid,
+                place, coins, c->round_event);
+            // (as a PutScore: List<Ranking2ScoreData {misc 0, category: the event, score: the coins}>, uid)
+            Wr ps = {0}, w = {0};
+            w_u32(&ps, 1);
+            size_t s = w_struct_begin(&ps, 0);
+            w_u64(&ps, 0);
+            w_u32(&ps, c->round_event);
+            w_u32(&ps, coins);
+            w_struct_end(&ps, s);
+            w_u64(&ps, c->pid);
+            ranking_route(c, 1, ps.b, ps.n, &w);
+            w_free(&ps), w_free(&w);
+            return;
+        }
+        at = e + len;
+    }
+}
+
 static void handle_rmc(NexConn *c, const uint8_t *d, size_t n) {
     RmcMessage m;
     if (!rmc_parse(d, n, &m) || !m.request) return;
     Wr empty = {0};
     uint32_t arg_gid = m.body_len >= 4 ? rd32(m.body) : 0;
+    if (g_cfg.trace_calls) {
+        char hex[2 * 1200 + 1] = "";
+        for (size_t i = 0; i < m.body_len && i < 1200; i++) snprintf(hex + 2 * i, 3, "%02x", m.body[i]);
+        LOG("[nex] (trace) player %llx calls %d/%u, %zu bytes: %s\n", (unsigned long long)c->pid, m.protocol, m.method,
+            m.body_len, hex);
+    }
+    if (m.protocol == 122) {  // Ranking2: Coin Ranking (ranking.c), or the bros35 server's for a game's own
+        Wr w = {0};
+        uint32_t e = ranking_route(c, m.method, m.body, m.body_len, &w);
+        if (e) rmc_error(c, 122, m.call_id, e);
+        else rmc_reply(c, 122, m.call_id, m.method, &w);
+        w_free(&w);
+        return;
+    }
     switch (m.protocol << 16 | m.method) {
     case 10 << 16 | 6: auth_login(c, m.call_id, m.body, m.body_len); break;
     case 11 << 16 | 1: secure_register(c, m.call_id); break;
@@ -385,7 +470,6 @@ static void handle_rmc(NexConn *c, const uint8_t *d, size_t n) {
         rmc_reply(c, 110, m.call_id, m.method, &empty);
         break;
     case 110 << 16 | 7: utility_integer_settings(c, m.call_id, arg_gid); break;
-    case 122 << 16 | 3: rmc_reply(c, 122, m.call_id, 3, &empty); break;  // Ranking2 PutCommonData
     case 109 << 16 | 40: auto_matchmake(c, m.call_id, m.body, m.body_len); break;
     case 21 << 16 | 15: {  // GetDetailedParticipants(gid): ParticipantDetails {pid, name, message, participants}
         uint64_t pids[35];
@@ -405,6 +489,13 @@ static void handle_rmc(NexConn *c, const uint8_t *d, size_t n) {
         break;
     }
     case 120 << 16 | 1: {  // StartRound: the round is the match (its id: the gathering's)
+        // (MatchmakeRefereeStartRoundParam: header, category, gid, pids, report summary mode, event)
+        if (m.body_len >= 5 + 12) {
+            uint32_t count = rd32(m.body + 5 + 8);
+            size_t at = 5 + 12 + (size_t)count * 8;
+            c->round_category = rd32(m.body + 5);
+            if (count <= 64 && at + 5 <= m.body_len) c->round_mode = m.body[at], c->round_event = rd32(m.body + at + 1);
+        }
         Wr w = {0};
         w_u64(&w, c->gid);
         rmc_reply(c, 120, m.call_id, 1, &w);
@@ -416,18 +507,19 @@ static void handle_rmc(NexConn *c, const uint8_t *d, size_t n) {
         int k = gathering_pids(c->gid, pids);
         Wr w = {0};
         size_t at = w_struct_begin(&w, 0);
-        w_u32(&w, 0);
+        w_u32(&w, c->round_category);
         w_u32(&w, c->gid);
         w_u32(&w, (uint32_t)k);
         for (int i = 0; i < k; i++) w_u64(&w, pids[i]);
-        w_u8(&w, 0);
-        w_u32(&w, 0);
+        w_u8(&w, c->round_mode);
+        w_u32(&w, c->round_event);
         w_struct_end(&w, at);
         rmc_reply(c, 120, m.call_id, 2, &w);
         w_free(&w);
         break;
     }
     case 120 << 16 | 3: case 120 << 16 | 4: case 120 << 16 | 5:  // EndRound(WithPartialReport / WithoutReport)
+        if (m.method != 5) round_report(c, m.body, m.body_len);
         rmc_reply(c, 120, m.call_id, m.method, &empty);
         break;
     case 120 << 16 | 6: pid_list(c, 120, m.call_id, 6, c->gid); break;  // GetRoundParticipants

@@ -44,11 +44,11 @@ Logs: `logs/` next to the program. Each run writes one file, the newest 10 are k
 line per run in `habits.txt` (about 100 bytes), the newest 2000 kept; a server with runs but no `habits.txt` yet makes
 it from its runs at the start.
 
-Besides the game's connections, the game server's port answers four plain HTTP requests, each then closed:
+Besides the game's connections, the game server's port answers five plain HTTP requests, each then closed:
 `GET /status` (how many players wait for a match: Bot matches: Auto), `GET /runs` (recorded runs for games' own bot
 matches: of each course its 3 longest and its 3 newest, at most 3 MB, made again at most every 5 minutes),
-`GET /habits` (the habits lines) and `POST /runs` (a run a game recorded in a bot match on its own computer, kept
-like the runs played here). They hold only button presses and numbers: no names, no accounts, no addresses.
+`GET /habits` (the habits lines), `POST /runs` (a run a game recorded in a bot match on its own computer, kept
+like the runs played here) and `POST /ranking/<method>` (a game's Coin Ranking call, from its bot matches: below). They hold only button presses and numbers: no names, no accounts, no addresses.
 
 ### On Linux as a service
 
@@ -171,6 +171,26 @@ matchmaking, then eagle (WebSocket, bit-packed packets) for the match. The serve
   connection between two of the game's frames: eagle RPC 100 to node 0 (the server), with the bot's player id. The
   server then knocks that bot out, credited to a player whose enemies reached it lately. Only to a bros35 server
   (plain connections).
+- **Accounts** (`server/nex.c` `login_id`, `server/util.c` `pid_of_id`): a game's login token carries
+  `;id=<32 hex digits>`, a random secret its game makes once (`bros35-player.id` next to `bros35.ini`,
+  `runtime/net/online.c`). The player's account number is `0xB2` and 32 bits of the id's SHA-1: the same every
+  session and on every bros35 server, without giving the id away. A login without one gets a new number, as before.
+- **Coin Ranking** (`server/ranking.c`: NEX Ranking2, protocol 122, the "Eagle" variant - methods 1-11): the game
+  starts each round with event 100 (StartRound: report summary mode 1, event 100 - given back as asked by
+  GetStartRoundParam), and its match report (EndRound / EndRoundWithPartialReport) gives each player's place (u8)
+  and the coins that player earned in the battle (u32: collected, plus the place's bonus - what goes into its coins).
+  The server takes the reporting player's own entry as its score in category 100 (`nex.c` `round_report`) and keeps
+  its best per week; the game never calls PutScore itself (seen 2026-11-28). Weeks are the game's: season N runs
+  from Monday 2020-07-13 00:00 UTC + N weeks (season 320 showed as the week from Monday 2026-08-31). The screen asks
+  for the category's settings (weekly, Change Week goes 3 back), the player's name card (PutCommonData: the name and
+  4 bytes, its level), the top 100, the player's own place (GetEstimateMyScoreRank) and, for the Results Graph,
+  its place in each of the last 10 weeks - so 10 weeks are kept, in `ranking.txt` next to the runs. Scores over
+  99999 are refused, and at most 40 an hour count from one player.
+- **The game's own bot matches and Coin Ranking**: `runtime/net/localnex.c` hands every ranking call, and the score
+  from its match report, to the bros35 server set (`POST /ranking/<method>?id=<the player's id>`: the body is the
+  call's, the answer the server's - 200 with the reply, 400 with the NEX error). So one ranking holds everyone's
+  battles, wherever they play. Without a server set, or while it can't be reached, the game's own server answers
+  from its own `ranking.txt`. At most 120 such calls a minute from one address.
 
 ## Limits for the internet
 
