@@ -87,6 +87,14 @@ LDFLAGS  := $(addprefix -L,$(sort $(SDL)/lib $(FFMPEG)/lib)) $(addprefix -Wl$(co
 # compiles the translated GLSL (runtime/nvn/vulkan)
 VULKAN   := $(or $(DEPS),/opt/homebrew)
 OSFLAGS  := -Wno-nullability-completeness  # (Vulkan Memory Allocator's header with Apple clang)
+# (online play: OpenSSL linked in statically, as on Windows and Linux - build/deps' or Homebrew's openssl@3. Without it
+# the game's TLS service refuses every connection, a bros35 server's plain one too: online error 2306-0502, 2026-11-27)
+MAC_SSL  ?= $(firstword $(wildcard $(if $(DEPS),$(DEPS)/lib/libssl.a) /opt/homebrew/opt/openssl@3/lib/libssl.a \
+                /usr/local/opt/openssl@3/lib/libssl.a))
+ifneq ($(MAC_SSL),)
+OSFLAGS  += -DHAVE_OPENSSL -I$(dir $(MAC_SSL))../include
+LDFLAGS  += $(MAC_SSL) $(dir $(MAC_SSL))libcrypto.a
+endif
 DEPINC   += -I$(VULKAN)/include
 LDFLAGS  += $(if $(filter $(VULKAN)/lib,$(SDL)/lib $(FFMPEG)/lib),,-L$(VULKAN)/lib -Wl$(comma)-rpath$(comma)$(VULKAN)/lib) \
             -lvulkan -lshaderc_shared

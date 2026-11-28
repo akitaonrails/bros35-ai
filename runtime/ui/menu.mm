@@ -805,6 +805,12 @@ static void tab_gameplay(void) {
                               "Needs the Discord app running on this computer: bros35 tells it, and nothing "
                               "else. Turning this off clears it at once.\n\n%s", discord_status_text());
         if (opt_toggle("Discord status", &g_settings.discord, true, d)) settings_save();
+        // bros35's Discord server (user 2026-11-27): opens the invite in the browser
+        if (opt_button("Join the Discord", "Chat, news and other players: bros35's Discord server, Super Mario Bros 35 "
+                                           "Recomp. Opens the invite in your browser.\n\nReport bugs and ask for "
+                                           "features on GitHub's Issues tab, not on Discord.")) {
+            if (!SDL_OpenURL(BROS35_DISCORD_INVITE)) LOG("[menu] the Discord invite didn't open: %s\n", SDL_GetError());
+        }
     }
 #endif
     opt_end();
