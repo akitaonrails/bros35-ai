@@ -332,6 +332,15 @@ static void w_estimate(Wr *w, uint32_t category, int32_t season, uint32_t score,
 uint32_t ranking_call(uint64_t pid, uint32_t method, const uint8_t *body, size_t n, Wr *out, const char *who) {
     Rd r = {body, n, 0, false};
     int32_t now = ranking_season();
+    // Only a player whose game sends its id is ranked (its account is 0xB2...: server.h pid_of_id). A game without one
+    // (bros35 from before 2026-11-28) gets a new account each time it goes online, so each of its battles would be
+    // someone new in Top Players: its scores and name card aren't kept. It still sees the ranking.
+    if ((method == 1 || method == 3) && pid >> 32 != 0xB2) {
+        if (method == 1)
+            LOG("[ranking] %s: player %llx's game sends no id (an older bros35): its score isn't ranked\n", who,
+                (unsigned long long)pid);
+        return 0;
+    }
     pthread_mutex_lock(&g_lk);
     load();
     uint32_t err = 0;
