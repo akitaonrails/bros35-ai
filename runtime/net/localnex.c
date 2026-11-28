@@ -323,9 +323,10 @@ static void shared_before_plan(void) {
 }
 
 // Whether the game's online mode plays against bots on this computer (Settings > Gameplay > Online): always with no
-// bros35 server set; else as Bot matches says - Always: here; Never: the server; Auto: the server when someone is
-// waiting for a match there, here when nobody is (no waiting alone) or it can't be reached. Decided as the game looks
-// up its game server (a new online session; 1 here, 0 the server); until then, Always alone counts as here.
+// bros35 server set; else as Bot matches says - Always: here; Players only: the server; Auto: the server (its lobby,
+// then its bots in the empty places), here only when it can't be reached (asked first: its GET /status). Decided as
+// the game looks up its game server (a new online session; 1 here, 0 the server); until then, Always alone counts as
+// here. (Auto went to the server only when someone was waiting there until 2026-11-28: two players on Auto never met.)
 static int g_decided = -1;
 static char g_why[120];  // (the decision's reason, for the notice as a match against bots starts)
 // (The bot matches' recorded runs were kept per Enemies setting - ghosts/<mode> - until that setting went,
@@ -340,15 +341,13 @@ void local_match_decide(void) {
     bool v;
     if (!online_server_set()) v = true, snprintf(g_why, sizeof g_why, "no bros35 server set");
     else if (g_settings.bot_matches == BOTS_ALWAYS) v = true, snprintf(g_why, sizeof g_why, "Bot matches: Always");
-    else if (g_settings.bot_matches == BOTS_NEVER) v = false, snprintf(g_why, sizeof g_why, "Bot matches: Never");
     else if (g_settings.bot_matches == BOTS_PLAYERS) v = false, snprintf(g_why, sizeof g_why, "Bot matches: Players only");
     else {
         int w = online_server_waiting();
-        v = w == -2 || w == 0;
-        if (w == -2) snprintf(g_why, sizeof g_why, "the bros35 server can't be reached");
-        else if (w == 0) snprintf(g_why, sizeof g_why, "nobody is waiting on the bros35 server");
-        else if (w > 0) snprintf(g_why, sizeof g_why, "%d player%s waiting on the bros35 server", w, w == 1 ? "" : "s");
-        else snprintf(g_why, sizeof g_why, "the bros35 server doesn't say who's waiting");
+        v = w == -2;
+        if (w == -2) snprintf(g_why, sizeof g_why, "Bot matches: Auto, and the bros35 server can't be reached");
+        else if (w >= 0) snprintf(g_why, sizeof g_why, "Bot matches: Auto; %d player%s waiting there", w, w == 1 ? "" : "s");
+        else snprintf(g_why, sizeof g_why, "Bot matches: Auto");
     }
     LOG("[bots] this online session: %s (%s)\n", v ? "a match against bots on this computer" : "the bros35 server", g_why);
     g_decided = v;

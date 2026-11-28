@@ -28,6 +28,7 @@
 #define GHOST_MAX_FRAMES (60 * 60 * 15)  // (15 minutes)
 #define GHOST_KEEP 300                   // (the newest runs kept)
 #define GHOST_MIN_FRAMES 600             // (shorter runs aren't worth replaying)
+#define RUN_LASTS_BYTES (30 * 130)       // (a run's file of 30 s: ~130 bytes a second - ghosts_prepare's course choice)
 
 typedef struct { uint32_t frame; uint8_t rpc, n; uint8_t p[32]; } GhostEv;
 struct Ghost {
@@ -261,15 +262,16 @@ GhostPlan *ghosts_prepare(int bots) {
         free(all);
         return NULL;
     }
-    // The course: one with runs, much likelier the longer its longest (on a course whose runs all end within seconds
-    // the match is over as soon - a test, 2026-11-28: 7-3's runs of 12-72 s, the match over 46 s after GO): by the
-    // square of its longest run's size in KB, 1 to 30 (a second of a run is ~140 bytes)
+    // The course: any with a run that lasts (30 s or more: ghosts_apply copies only those, so every bot has a run to
+    // replay), each as likely - else any course with runs. (Until 2026-11-28 much likelier the longer its longest
+    // run - by the square of its size in KB: nearly every match started on the same few courses, 7-3 above all; the
+    // user: "matches should start at random".)
     int w[32] = {0}, total = 0;
     for (int c = 0; c < 32; c++)
-        if (count[c]) {
-            int kb = longest[c] < 1024 ? 1 : longest[c] / 1024 > 30 ? 30 : (int)(longest[c] / 1024);
-            w[c] = kb * kb, total += w[c];
-        }
+        if (count[c] && longest[c] >= RUN_LASTS_BYTES) w[c] = 1, total++;
+    if (!total)
+        for (int c = 0; c < 32; c++)
+            if (count[c]) w[c] = 1, total++;
     GhostPlan *gp = calloc(1, sizeof *gp);
     int r = (int)(rnd() % (uint32_t)total);
     for (int c = 0; c < 32; c++)
@@ -428,8 +430,13 @@ static void send_chunk(Match *m, int b, uint64_t now, int keep) {
     }
     Bw w = {0};
     bw_put(&w, (uint64_t)b, 7);
-    bw_put(&w, (uint64_t)count, 5);
-    for (int f = from; f < from + count; f++) bw_put(&w, f < r->offset ? 0 : g->in[f - r->offset], 6);
+    // (a run's last chunk: a full 30 frames, idle past the run's end. A game takes a player's Dead only once that
+    // player's playback has gone past the Dead's frame, and a run ends on the frame of its Dead - its player sent
+    // nothing more: in a game whose replay of the run hadn't died there by itself (another seed: 7-3's Cheep Cheeps)
+    // the bot stood there alive for good while the server had it out - frozen tiles, no winner; issue #2)
+    int sent = last ? 30 : count;
+    bw_put(&w, (uint64_t)sent, 5);
+    for (int f = from; f < from + sent; f++) bw_put(&w, f < r->offset || f >= total ? 0 : g->in[f - r->offset], 6);
     match_send(m, -1, m->p[b].node, RPC_INPUT, &w);
     bw_free(&w);
     r->chunk++;

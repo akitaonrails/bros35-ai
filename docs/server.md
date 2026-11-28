@@ -45,7 +45,8 @@ line per run in `habits.txt` (about 100 bytes), the newest 2000 kept; a server w
 it from its runs at the start.
 
 Besides the game's connections, the game server's port answers five plain HTTP requests, each then closed:
-`GET /status` (how many players wait for a match: Bot matches: Auto), `GET /runs` (recorded runs for games' own bot
+`GET /status` (how many players wait for a match: a game on Bot matches: Auto asks it before each battle, and plays
+bots on its own computer only when it gets no answer), `GET /runs` (recorded runs for games' own bot
 matches: of each course its 3 longest and its 3 newest, at most 3 MB, made again at most every 5 minutes),
 `GET /habits` (the habits lines), `POST /runs` (a run a game recorded in a bot match on its own computer, kept
 like the runs played here) and `POST /ranking/<method>` (a game's Coin Ranking call, from its bot matches: below). They hold only button presses and numbers: no names, no accounts, no addresses.
@@ -131,13 +132,16 @@ matchmaking, then eagle (WebSocket, bit-packed packets) for the match. The serve
   alone, frame for frame. So the server records every real player's run (the match's courses, then the player's
   messages from "GO!"). Since 2026-11-28 **every match replays runs whenever there are any**, on every bot (before,
   only 25% + 10% per course with runs of matches did, at most 80%, and only up to three bots per run: the other tiles
-  stood still, so players saw the bots move in one match and not in the next). The match starts on a course with
-  runs, much likelier one whose runs last (by the square of its longest run's size: a course whose runs all end
-  within seconds would empty the match as soon). Its courses are its longest run's, so that run holds all the way.
+  stood still, so players saw the bots move in one match and not in the next). The match starts on a course at random:
+  any course with a run that lasts (30 s or more), each as likely - so every bot has a run to replay (none: any
+  course with runs). Its courses are its longest run's, so that run holds all the way.
   Up to 12 of its runs each play once as they were (the 8 longest, then others), and the other bots replay copies of
   the ones that last (30 s or more, and 40% of the longest), likelier the longer, starting a moment later so they part
   ways. Each copy goes out somewhere along its run (after 25 s and a third of it), so the match thins out over its
-  length; a run that ends with its bot still in has it go out a moment later rather than stand still. A copy, or a
+  length; a run that ends with its bot still in has it go out a moment later rather than stand still. A run's last input
+  is sent as a full 30 frames (idle past its end): a game takes a player's knockout only once its playback is past
+  that frame, and a run ends right on it - a bot whose replay hadn't died there stood frozen in the games while the
+  server had it out (issue #2). A copy, or a
   run past its first course, can die somewhere the recording didn't: only the games see that, in the bot's tile. A
   run's target changes happen where the player's did, with the same targeting mode (0 random, 1 attackers - the
   players and bots that target it, 2 to 4 others: whom is chosen again in this match).

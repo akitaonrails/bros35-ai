@@ -757,17 +757,17 @@ static void tab_gameplay(void) {
             LOG("[settings] bros35 server reset to the default\n");
         }
         // (runtime/net/localnex.c local_match_decide; back 2026-11-27 for the bros35 server: user)
-        static const char *const bot_names[] = {"Auto", "Always", "Never", "Players only"};
+        // (Never: merged into Auto 2026-11-28 - user. settings.h)
+        static const char *const bot_names[] = {"Auto", "Always", "Players only"};
         bool none = !g_settings.online_server[0];
         if (none) opt_disable_next();
-        if (opt_choice("Bot matches", &g_settings.bot_matches, bot_names, 4, BOTS_AUTO,
+        if (opt_choice("Bot matches", &g_settings.bot_matches, bot_names, 3, BOTS_AUTO,
                        "Where your 35-Player Battles are played.\n\n"
-                       "AUTO\nAs a battle starts, the server above is asked whether anyone is waiting. Someone is: "
-                       "you join them there. Nobody is, or no answer: you play 34 bots on this computer, at once.\n\n"
+                       "AUTO\nEvery battle is on the server above. You wait in its lobby for other players (Wait "
+                       "for players), then its bots fill the empty places. If the server can't be reached, you play "
+                       "34 bots on this computer instead.\n\n"
                        "ALWAYS\nEvery battle is against 34 bots on this computer. Starts at once, no internet "
                        "needed.\n\n"
-                       "NEVER\nEvery battle is on the server. You wait in its lobby (Wait for players), then its "
-                       "bots fill the empty places.\n\n"
                        "PLAYERS ONLY\nAs on Nintendo's servers: every battle is on the server, against real players "
                        "only - no bots. After your wait, the battle starts with everyone in the lobby; the empty "
                        "places are out at GO. Alone, you wait until someone joins. A battle with anyone on Players "
@@ -778,7 +778,7 @@ static void tab_gameplay(void) {
             static const int waits[] = {5, 10, 20, 30, 45, 60, 90};
             static const char *const names[] = {"5 seconds", "10 seconds", "20 seconds", "30 seconds", "45 seconds",
                                                 "1 minute", "1.5 minutes"};
-            enum { NW = 7, DEFAULT_AT = 5 };
+            enum { NW = 7, DEFAULT_AT = 3 };  // (30 seconds: settings.h MATCH_WAIT_DEFAULT)
             int wi = DEFAULT_AT;
             for (int i = 0; i < NW; i++)
                 if (g_settings.match_wait >= waits[i]) wi = i;  // (a value from bros35.ini between two: the lower)
