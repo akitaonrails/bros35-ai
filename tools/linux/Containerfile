@@ -21,5 +21,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && apt-get install -y --no-install-recommends python3.12 python3.12-venv python3.12-dev clang-21 lld-21 llvm-21 \
     && rm -rf /var/lib/apt/lists/* \
     && for t in clang clang++ ld.lld llvm-ar llvm-nm llvm-ranlib llvm-strip; do ln -sf $t-21 /usr/bin/$t; done
-# OpenSSL for online play (Nextendo Network), linked in statically (its own step: the image above stays cached)
+# OpenSSL for the game's own TLS connections (runtime/services/ssl.c), linked in statically
+# (its own step: the image above stays cached)
 RUN apt-get update && apt-get install -y --no-install-recommends libssl-dev && rm -rf /var/lib/apt/lists/*
+# zstd for .nup game packages' packed files (runtime/nup.c, Setup), linked in statically (its own step, as above)
+RUN apt-get update && apt-get install -y --no-install-recommends libzstd-dev && rm -rf /var/lib/apt/lists/*

@@ -33,6 +33,7 @@ extern "C" {
 #include "launcher_cli.h"
 #include "gamelib.h"
 #include "romfs_build.h"
+#include "nup.h"
 #include "saveimport.h"
 #include "settings.h"
 #include "update.h"
@@ -57,7 +58,7 @@ static const uint8_t BUILD_ID[8] = {0xef, 0x1e, 0x5e, 0xa4, 0x17, 0x1b, 0x94, 0x
 // The release tag this build is (also names the release files; Makefile / tools/bundle_macos.sh / make_dmg.sh read
 // it): v<major>.<minor>.<patch>. (LAS Recomp's start screen asked its GitHub releases for updates; bros35 has none yet,
 // so nothing is asked.)
-#define LARECOMP_VERSION "v0.1.2"
+#define LARECOMP_VERSION "v1.0.0"
 extern "C" const char *rt_version(void) { return LARECOMP_VERSION; }  // (the log's first line: runtime/main.c)
 extern "C" void input_gamecube_update(void);  // runtime/hle/input.c
 
@@ -174,17 +175,17 @@ static void set_job(const std::string &s, bool failed = false, const std::string
 // Setup failures: a short headline and what to do next (also LARECOMP_LAUNCHER_SHOT=<f>:fail<1-8>, screenshots);
 // detail: which files, after the hint
 enum { FAIL_NOT_FOUND = 1, FAIL_UNUSABLE, FAIL_COPY, FAIL_VERSION, FAIL_MISSING, FAIL_BUILD, FAIL_NO_EXEFS, FAIL_NO_ROMFS,
-       FAIL_COUNT };
+       FAIL_NUP, FAIL_COUNT };
 static void set_failure(int k, const std::string &detail = "") {
     static const char *const head[] = {"", "No game files found in that folder", "Those files can't be used",
                                        "Setup didn't finish", "Wrong version of the game", "Game files incomplete",
                                        "The game code didn't build", "Found the romfs, but no exefs",
-                                       "Found the exefs, but no romfs"};
+                                       "Found the exefs, but no romfs", "That .nup can't be used"};
     static const char *const hint[] = {
         "",
-        "Choose the folder that holds the game's extracted exefs and romfs folders.",
+        "Choose the folder that holds the game's extracted exefs and romfs folders, or a .nup package of the game.",
         "Game packages (NSP, XCI) can't be used: choose the folder that holds the game's extracted exefs and romfs "
-        "folders.",
+        "folders, or a .nup package of the game.",
         "Make sure there's about 1 GB free and try again.",
         "bros35 needs version 1.0.2 of the game: its exefs and romfs with the 1.0.2 update applied.",
         "Some of the game's files are missing. Extract the game's romfs again (in Ryujinx: right-click the game, "
@@ -196,7 +197,9 @@ static void set_failure(int k, const std::string &detail = "") {
         "one, or the folder holding both.",
         "The game's data is in its romfs folder (with Archive inside), extracted apart from the exefs: in Ryujinx, "
         "right-click the game, Extract Data -> RomFS. Put the exefs and romfs folders side by side and choose either "
-        "one, or the folder holding both."};
+        "one, or the folder holding both.",
+        "Make it again from your game (github.com/a55uka/nup), or choose the game's extracted exefs and romfs folders "
+        "instead."};
     static_assert(sizeof head / sizeof *head == FAIL_COUNT && sizeof hint / sizeof *hint == FAIL_COUNT, "a line each");
     if (k >= 1 && k < FAIL_COUNT) set_job(head[k], true, detail.empty() ? hint[k] : std::string(hint[k]) + " (" + detail + ")");
 }
@@ -208,8 +211,9 @@ static bool is_dir(const std::string &p) {
 
 // exefs: the folder with main and main.npdm; romfs: the folder with Archive (the game's data root). Found
 // in the picked folder or a few levels below it (some folder layouts nest them). unusable: game packages there (NSP,
-// XCI, NSZ, XCZ, NCA), which bros35 doesn't read.
-static void find_game(const std::string &dir, int depth, std::string &exefs, std::string &romfs, bool &unusable) {
+// XCI, NSZ, XCZ, NCA), which bros35 doesn't read. nup (if given): the first .nup package there (nup.h), which it does.
+static void find_game(const std::string &dir, int depth, std::string &exefs, std::string &romfs, bool &unusable,
+                      std::string *nup = NULL) {
     if (depth > 4 || (!exefs.empty() && !romfs.empty())) return;
     if (exefs.empty() && file_exists(dir + "/main") && file_exists(dir + "/main.npdm")) exefs = dir;
     if (romfs.empty() && is_dir(dir + "/Archive")) romfs = dir;
@@ -222,11 +226,12 @@ static void find_game(const std::string &dir, int depth, std::string &exefs, std
         std::string ext = n.size() > 4 ? n.substr(n.size() - 4) : "";
         for (auto &ch : ext) ch = (char)tolower((unsigned char)ch);
         if (ext == ".xci" || ext == ".nsp" || ext == ".nca" || ext == ".nsz" || ext == ".xcz") unusable = true;
+        if (nup && nup->empty() && ext == ".nup" && !is_dir(dir + "/" + n)) *nup = dir + "/" + n;
         if (n != "Archive" && is_dir(dir + "/" + n)) sub.push_back(dir + "/" + n);
     }
     closedir(d);
     std::sort(sub.begin(), sub.end());
-    for (auto &s : sub) find_game(s, depth + 1, exefs, romfs, unusable);
+    for (auto &s : sub) find_game(s, depth + 1, exefs, romfs, unusable, nup);
 }
 
 // The ExeFS's own files (main, main.npdm, rtld, sdk, subsdk0-9): an exefs and a romfs extracted into one folder are
@@ -333,6 +338,54 @@ static bool take_copy(const std::string &from) {
     return build_game_code();
 }
 
+// A .nup package (nup.h): checked (the package, then its exefs main's build id: version 1.0.2), then its exefs and
+// romfs - the base with its updates laid over it - unpacked into the data root, each file's SHA-256 checked; then the
+// game code is built as from folders. The player's .nup isn't changed.
+static bool is_nup_file(const std::string &p) {
+    std::string ext = p.size() > 4 ? p.substr(p.size() - 4) : "";
+    for (auto &ch : ext) ch = (char)tolower((unsigned char)ch);
+    struct stat st;
+    return ext == ".nup" && stat(p.c_str(), &st) == 0 && S_ISREG(st.st_mode);
+}
+static bool setup_from_nup(const std::string &path) {
+    char why[400] = "";
+    set_job("Reading the .nup...");
+    NupGame *g = nup_open_game(path.c_str(), why, sizeof why);
+    if (!g) {
+        fprintf(stderr, "[launcher] the .nup can't be used: %s\n", why);
+        set_failure(FAIL_NUP, why);
+        return false;
+    }
+    fprintf(stderr, "[launcher] game files from a .nup: %s (exefs %d files, romfs %d files, %.2f GB)\n", nup_summary(g),
+            nup_exefs_files(g), nup_romfs_files(g), nup_romfs_bytes(g) / 1e9);
+    uint8_t head[0x48];
+    if (!nup_exefs_files(g) || !nup_romfs_files(g)) {
+        set_failure(FAIL_NUP, !nup_exefs_files(g) ? "it holds no exefs" : "it holds no romfs");
+        nup_close(g);
+        return false;
+    }
+    if (nup_read_exefs_head(g, "main", head, sizeof head) != (long)sizeof head || memcmp(head + 0x40, BUILD_ID, 8)) {
+        nup_close(g);
+        set_failure(FAIL_VERSION, "the .nup's game isn't version 1.0.2");
+        return false;
+    }
+    rt_remove_game_files(g_root.c_str());  // (an earlier or interrupted setup's; removes the folder too)
+    mkdir(g_root.c_str(), 0755);
+    g_total = nup_romfs_bytes(g);
+    set_job("Unpacking the game files...");
+    bool ok = nup_extract(g, (g_root + "/exefs").c_str(), (g_root + "/romfs").c_str(), setup_progress, why, sizeof why);
+    nup_close(g);
+    if (!ok) {
+        fprintf(stderr, "[launcher] unpacking the .nup: %s\n", why);
+        set_failure(strstr(why, "room") ? FAIL_COPY : FAIL_NUP, why);
+        return false;
+    }
+    std::string m = missing_game_data(g_root + "/romfs");
+    if (!m.empty()) { set_failure(FAIL_MISSING, m); return false; }
+    g_phase_base = (unsigned long long)g_total, g_done = (unsigned long long)g_total;
+    return build_game_code();
+}
+
 static void prepare_game(void) {
     std::string src;
     pthread_mutex_lock(&g_lock);
@@ -356,8 +409,19 @@ static void prepare_game(void) {
         if (!take_copy(g_earlier + "/extracted")) goto done;
         goto check;
     }
+    if (is_nup_file(src)) {  // a .nup chosen
+        if (!setup_from_nup(src)) goto done;
+        goto check;
+    }
     set_job("Looking for the game files...");
-    find_game(src, 0, exefs, romfs, unusable);
+    {
+        std::string nup;
+        find_game(src, 0, exefs, romfs, unusable, &nup);
+        if ((exefs.empty() || romfs.empty()) && !nup.empty()) {  // a folder holding a .nup (and not the folders)
+            if (!setup_from_nup(nup)) goto done;
+            goto check;
+        }
+    }
     // one of the two chosen itself (romfs/ or exefs/): the other is usually beside it (not another game's beside it)
     if (exefs.empty() != romfs.empty()) {
         std::string e = exefs, r = romfs;
@@ -702,7 +766,7 @@ static bool menu_tip(float s) {
         static const char *const home[] = {"Home button", "Xbox button", "PlayStation button"};  // (bind_label_family)
         static const char *const sticks[] = {"both sticks pressed in", "LS + RS pressed in", "L3 + R3"};
         ImGui::PushTextWrapPos(0);
-        ImGui::TextUnformatted("bros35 has its own menu: field of view, gyro aiming, resolution, controls and more.");
+        ImGui::TextUnformatted("bros35 has its own menu: resolution, HDR, sound, controls, online play and more.");
         ImGui::Spacing();
         int fam = bind_label_family() % 3;
         ImGui::Text("Open it in game with F1, or on a controller with %s (or the %s).", sticks[fam], home[fam]);
@@ -1654,7 +1718,9 @@ extern "C" void launcher_run(const char *root) {
                 static double files_gb = -1;
                 // chosen: "Selected" with a green check (long paths ran over the label); the path is in the
                 // explanation, and choosing again opens the picker again
-                std::string src_v = src.empty() ? "Choose..." : "Selected";
+                bool src_nup = is_nup_file(src);
+                std::string src_v = src.empty() || src_nup ? "Choose..." : "Selected",
+                            nup_v = src_nup ? "Selected" : "Choose...";
                 auto check_left_of_value = [&](const std::string &v) {
                     if (v != "Selected") return;
                     ImVec2 rb = ImGui::GetItemRectMax(), ra = ImGui::GetItemRectMin();
@@ -1666,8 +1732,13 @@ extern "C" void launcher_run(const char *root) {
                     dl->AddLine(ImVec2(x + u * 0.35f, cy + u * 0.35f), ImVec2(x + u, cy - u * 0.4f), g, fs * 0.11f);
                 };
                 std::string src_d = "The folder with your own game folders (exefs/romfs) of Super Mario Bros. 35 for "
-                                    "Nintendo Switch, version 1.0.2. The game isn't included with bros35.";
-                if (!src.empty()) src_d += "\n\nChosen: " + src;
+                                    "Nintendo Switch, version 1.0.2 - or the folder holding your .nup of it. The game "
+                                    "isn't included with bros35.";
+                std::string nup_d = "Your own .nup package of Super Mario Bros. 35 for Nintendo Switch (the NUP format: "
+                                    "github.com/a55uka/nup), with the 1.0.2 update. Its game files are unpacked once; "
+                                    "the .nup itself isn't changed. The game isn't included with bros35.";
+                if (!src.empty() && !src_nup) src_d += "\n\nChosen: " + src;
+                if (src_nup) nup_d += "\n\nChosen: " + src;
                 // the step that's running / its result, under the rows and in the Set up row's explanation
                 const std::string &job_line = job;
                 std::string ex_d = "Copies the game files bros35 needs and recompiles the game from them. This only "
@@ -1697,6 +1768,11 @@ extern "C" void launcher_run(const char *root) {
                         SDL_ShowOpenFolderDialog(picked, NULL, win, NULL, false);
                     check_left_of_value(src_v);
                     first_row();
+                    if (busy) opt_disable_next();
+                    static const SDL_DialogFileFilter nup_filter[] = {{"Game package (.nup)", "nup"}};
+                    if (opt_action("Or a .nup package", nup_v.c_str(), nup_d.c_str(), true))
+                        SDL_ShowOpenFileDialog(picked, NULL, win, nup_filter, 1, NULL, false);
+                    check_left_of_value(nup_v);
                     opt_section("Set up");
                     if (busy || (src.empty() && g_earlier.empty() &&
                                  (!check_copied_files(g_root).empty() || status == FILES_INCOMPLETE)))

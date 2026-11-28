@@ -1,5 +1,7 @@
-// Discord status ("Rich Presence", issue #96): the player's Discord profile says they're playing, where Samus is and
-// the share of items found ("Phendrana Drifts", "Items 47%"), and for how long, as games with Discord's own SDK do.
+// Discord status ("Rich Presence"; user 2026-11-27, "add discord rich presence", with its application): the player's
+// Discord profile says they're playing Super Mario Bros 35, what (a 35-Player Battle - the players still in, the
+// player's KOs, watching once knocked out -, Course Practice and its course, the menus), and for how long, as games
+// with Discord's own SDK do.
 //
 // Only the Discord app on this computer is talked to, through its local IPC endpoint: \\.\pipe\discord-ipc-N on
 // Windows; a Unix socket discord-ipc-N in $XDG_RUNTIME_DIR, $TMPDIR or /tmp on Linux and macOS (also where the Flatpak
@@ -8,9 +10,10 @@
 // network from here. Without the app running it looks again every 20 s. Gameplay tab "Discord status" turns it off,
 // and the status is cleared at once. Not on Android (no Discord app endpoint), nor in scripted test runs.
 //
-// What the status says (status_now): the start screen, the game's title menus, or in a game the world and the item
-// percentage (runtime/hle/playlog.c playlog_presence). Discord takes 5 updates in 20 s: a change goes out at most
-// every 5 s, the latest one winning.
+// What the status says (status_now): see above (runtime/net/bots.c bots_battle_presence, runtime/hle/game.c
+// game_in_play). Discord takes 5 updates in 20 s: a change goes out at most every 5 s, the latest one winning. No
+// picture is named: the application's own icon is shown (it has no Rich Presence art). LARECOMP_DISCORD_DRY=1 (tests):
+// the status is worked out and logged, and the Discord app isn't talked to.
 #include "discord.h"
 
 #include <stdatomic.h>
@@ -37,11 +40,10 @@
 #include "rt.h"
 #include "settings.h"
 
-// bros35's application on Discord (discord.com/developers/applications): its name is what the profile says is
-// being played, its Rich Presence art asset "icon" the picture. LARECOMP_DISCORD_APP_ID overrides it (tests).
-// None yet (the one this came with is PrimeRecomp's, and its status text Metroid's): no Discord status until bros35
-// has an application of its own.
-#define DISCORD_APP_ID ""
+// bros35's application on Discord (discord.com/developers/applications; the user's, 2026-11-27): its name, "Super Mario
+// Bros 35", is what the profile says is being played, its icon the picture. LARECOMP_DISCORD_APP_ID overrides it
+// (tests).
+#define DISCORD_APP_ID "1576036957992128605"
 
 enum { OP_HANDSHAKE = 0, OP_FRAME = 1, OP_CLOSE = 2, OP_PING = 3, OP_PONG = 4 };
 enum { ST_OFF, ST_NO_APP_ID, ST_LOOKING, ST_CONNECTED, ST_REFUSED, ST_TEST };
@@ -250,30 +252,54 @@ static void json_escape(char *out, size_t cap, const char *s) {
 
 // ------------------------------------------------------------------ the status
 extern int g_start_screen;  // (runtime/hle/game.c)
-bool playlog_presence(char *world, size_t cap, int *items_pct);  // (runtime/hle/playlog.c)
-const char *rt_version(void);  // (runtime/ui/launcher.mm)
+bool game_in_play(void);    // (runtime/hle/game.c: a course takes input)
+bool bots_battle_presence(int *left, int *kos, bool *watching, bool *over);  // (runtime/net/bots.c)
+bool local_match_active(void);  // (runtime/net/localnex.c: this online session's battles are against bots here)
+#define PRACTICE_SETTINGS 0xe00498u  // (main: Course Practice's course select - its +0x4 the course, 0-31: 1-1 to 8-4)
 
-static void status_now(char *details, char *state, size_t cap) {
-    char world[96];
-    int pct = -1;
-    state[0] = 0;
-    if (g_start_screen) snprintf(details, cap, "Start screen");
-    else if (playlog_presence(world, sizeof world, &pct)) {
-        snprintf(details, cap, "%s", world);
-        if (pct >= 0) snprintf(state, cap, "Items %d%%", pct);
-    } else snprintf(details, cap, "Main menu");
+// details, state and the players still in (Discord's "(12 of 35)"; -1: none)
+static void status_now(char *details, char *state, size_t cap, int *party) {
+    static uint64_t practice_ms;  // (a Course Practice course last played: its pause menu stays Course Practice)
+    static bool played;  // (this battle's course has taken input: before, it's starting - not knocked out)
+    uint64_t now = plat_now_ns() / 1000000;
+    int left, kos;
+    bool watching, over, battle = bots_battle_presence(&left, &kos, &watching, &over);
+    state[0] = 0, *party = -1;
+    if (!battle) played = false;
+    if (g_start_screen) {
+        snprintf(details, cap, "Start screen");
+        practice_ms = 0;
+    } else if (battle) {
+        if (game_in_play()) played = true;
+        snprintf(details, cap, "%s", local_match_active() ? "35-Player Battle vs. bots" : "35-Player Battle");
+        if (over) snprintf(state, cap, "Results");
+        else if (watching) snprintf(state, cap, "Knocked out, watching");
+        else if (!played) snprintf(state, cap, "Starting");
+        else if (!game_in_play()) snprintf(state, cap, kos > 0 ? "Knocked out (%d KO%s)" : "Knocked out", kos,
+                                           kos == 1 ? "" : "s");
+        else if (kos > 0) snprintf(state, cap, "%d KO%s", kos, kos == 1 ? "" : "s");
+        else snprintf(state, cap, "Playing");
+        if (!played && left < 35) left++;  // (the player, not taking input yet, is in)
+        if (!over && left > 0 && left <= 35) *party = left;
+        practice_ms = 0;
+    } else if (game_in_play() || (practice_ms && now - practice_ms < 60000)) {
+        if (game_in_play()) practice_ms = now;
+        snprintf(details, cap, "Course Practice");
+        uint64_t s = LD64(MAIN_BASE + PRACTICE_SETTINGS);
+        uint32_t course = s >= GUEST_LO && s < GUEST_HI ? LD32(s + 4) : 99;
+        if (course < 32) snprintf(state, cap, "Course %u-%u", course / 4 + 1, course % 4 + 1);
+    } else snprintf(details, cap, "In the menus");
 }
 
-static bool send_status(const char *details, const char *state, long long start_ms, int nonce) {
-    char d[256], s[256], v[64], j[1024];
+static bool send_status(const char *details, const char *state, int party, long long start_ms, int nonce) {
+    char d[256], s[256], pt[64] = "", j[1024];
     json_escape(d, sizeof d, details);
     json_escape(s, sizeof s, state);
-    json_escape(v, sizeof v, rt_version());
+    if (party > 0) snprintf(pt, sizeof pt, "\"party\":{\"size\":[%d,35]},", party);
     snprintf(j, sizeof j,
-             "{\"cmd\":\"SET_ACTIVITY\",\"args\":{\"pid\":%d,\"activity\":{\"details\":\"%s\",%s%s%s"
-             "\"timestamps\":{\"start\":%lld},\"assets\":{\"large_image\":\"icon\",\"large_text\":\"Metroid Prime "
-             "Remastered - bros35 %s\"}}},\"nonce\":\"%d\"}",
-             self_pid(), d, *s ? "\"state\":\"" : "", s, *s ? "\"," : "", start_ms, v, nonce);
+             "{\"cmd\":\"SET_ACTIVITY\",\"args\":{\"pid\":%d,\"activity\":{\"details\":\"%s\",%s%s%s%s"
+             "\"timestamps\":{\"start\":%lld}}},\"nonce\":\"%d\"}",
+             self_pid(), d, *s ? "\"state\":\"" : "", s, *s ? "\"," : "", pt, start_ms, nonce);
     return send_frame(OP_FRAME, j);
 }
 
@@ -287,10 +313,25 @@ static const char *app_id(void) {
     return e && *e ? e : DISCORD_APP_ID;
 }
 
+static bool g_dry;  // (LARECOMP_DISCORD_DRY: the status logged, not sent)
+
 static void *discord_thread(void *arg) {
     (void)arg;
     const char *id = app_id();
+    if (g_dry) {
+        char last[300] = "";
+        for (;;) {
+            char details[128], state[128], line[300];
+            int party;
+            status_now(details, state, sizeof details, &party);
+            snprintf(line, sizeof line, "%s%s%s", details, *state ? " | " : "", state);
+            if (party > 0) snprintf(line + strlen(line), sizeof line - strlen(line), " (%d of 35)", party);
+            if (strcmp(line, last)) LOG("[discord] (test, not sent) status: %s\n", line), snprintf(last, sizeof last, "%s", line);
+            nap(250);
+        }
+    }
     char name[96] = "", sent[2][128] = {"", ""};
+    int sent_party = -1;
     bool sent_any = false, said_missing = false, said_refused = false;
     uint64_t next_try = 0, last_send = 0;
     int nonce = 0, errors = 0;
@@ -361,10 +402,11 @@ static void *discord_thread(void *arg) {
             continue;
         }
         char details[128], state[128];
-        status_now(details, state, sizeof details);
-        if ((!sent_any || strcmp(details, sent[0]) || strcmp(state, sent[1])) &&
+        int party;
+        status_now(details, state, sizeof details, &party);
+        if ((!sent_any || strcmp(details, sent[0]) || strcmp(state, sent[1]) || party != sent_party) &&
             (!sent_any || now - last_send >= 5000000000ull)) {
-            if (!send_status(details, state, start_ms, ++nonce)) {
+            if (!send_status(details, state, party, start_ms, ++nonce)) {
                 LOG("[discord] the Discord app closed the connection: looking for it every 20 s\n");
                 drop();
                 continue;
@@ -372,7 +414,9 @@ static void *discord_thread(void *arg) {
             last_send = now, sent_any = true;
             snprintf(sent[0], sizeof sent[0], "%s", details);
             snprintf(sent[1], sizeof sent[1], "%s", state);
-            LOG("[discord] status: %s%s%s\n", details, *state ? " | " : "", state);
+            sent_party = party;
+            if (party > 0) LOG("[discord] status: %s%s%s (%d of 35)\n", details, *state ? " | " : "", state, party);
+            else LOG("[discord] status: %s%s%s\n", details, *state ? " | " : "", state);
         }
         nap(250);
     }
@@ -383,8 +427,9 @@ void discord_start(void) {
     static bool started;
     if (started) return;
     started = true;
+    g_dry = getenv("LARECOMP_DISCORD_DRY") != NULL;
     // (scripted test runs leave the player's Discord alone, unless a test names an application)
-    if ((getenv("LARECOMP_INPUT") || getenv("LARECOMP_HIDDEN")) && !getenv("LARECOMP_DISCORD_APP_ID")) {
+    if (!g_dry && (getenv("LARECOMP_INPUT") || getenv("LARECOMP_HIDDEN")) && !getenv("LARECOMP_DISCORD_APP_ID")) {
         g_state = ST_TEST;
         return;
     }

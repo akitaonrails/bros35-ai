@@ -1,7 +1,7 @@
 // The game's network: bsd:u / bsd:s (sockets), sfdnsres (name lookups) and nsd:u / nsd:a (server names), answered
-// with this PC's own sockets. Online play goes to Nextendo Network (runtime/net/nextendo.h): Nintendo's online host
-// names are looked up as Nextendo's servers. Sockets keep the Switch's view: BSD-style addresses, Linux errno numbers.
-// Guest threads are host threads, so a blocking call blocks only the game thread that made it.
+// with this PC's own sockets. Online play goes to a bros35 server, or the bot matches' own (runtime/net/online.h):
+// Nintendo's online host names are looked up as it. Sockets keep the Switch's view: BSD-style addresses, Linux errno
+// numbers. Guest threads are host threads, so a blocking call blocks only the game thread that made it.
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -11,8 +11,7 @@
 #include "../hle.h"
 #include "../ipc.h"
 #include "../net/localnex.h"
-#include "../net/nextendo.h"
-#include "../net/tls.h"
+#include "../net/online.h"
 #include "net_fd.h"
 
 #ifdef _WIN32
@@ -839,13 +838,13 @@ SERVICE("nsd:u", nsd_u) { nsd(s, req, resp); }
 SERVICE("nsd:a", nsd_a) { nsd(s, req, resp); }
 
 // ---------------------------------------------------------------- sfdnsres: name lookups
-// The IPv4 addresses for host: Nintendo's online names go to Nextendo's servers; others are looked up. Returns the
-// count (0: not found)
+// The IPv4 addresses for host: Nintendo's online names go to the bros35 server (or this computer's); others are
+// looked up. Returns the count (0: not found)
 static int lookup(const char *host, uint32_t *ips, int max) {
     char ip[64];
     struct in_addr lit;
     if (inet_pton(AF_INET, host, &lit) == 1) { ips[0] = lit.s_addr; return 1; }
-    if (nextendo_redirect(host, ip, sizeof ip)) {
+    if (online_redirect(host, ip, sizeof ip)) {
         inet_pton(AF_INET, ip, &lit);
         ips[0] = lit.s_addr;
         return lit.s_addr ? 1 : 0;
@@ -902,7 +901,7 @@ static void sfdnsres(Service *s, IpcReq *req, IpcResp *resp) {
         uint16_t port = (uint16_t)atoi(svc);
         char ipt[20];
         LOG("[net] lookup %s%s%s -> %s%s\n", res, svc[0] ? ":" : "", svc, n ? ip_text(ips[0], ipt) : "not found",
-            n && nextendo_is_online_name(res) ? " (Nextendo Network)" : "");
+            n && online_is_game_name(res) ? (custom_server_active() ? " (the bros35 server)" : " (bot matches on this computer)") : "");
         for (int i = 0; i < n; i++) {
             remember_name(ips[i], res);
             if (port) g_port_ip[port / 64][port % 64] = ips[i];

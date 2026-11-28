@@ -10,7 +10,7 @@
 
 #include "../rt.h"
 #include "localnex.h"
-#include "nextendo.h"
+#include "online.h"
 
 static uint64_t mono_ms(void) {
     struct timespec ts;
@@ -49,9 +49,15 @@ static int player_kos(void) {
     return (int)LD32(me + 0x1e4);
 }
 
+static void battle_presence(uint64_t mgr);
 static void rt_remote_waiting(Cpu *c) {
     uint64_t self = c->x[0];
     g_remote_waiting(c);
+    {   // (the Discord status: every 100 ms of a battle - this runs for each other player, each frame)
+        static uint64_t at;
+        uint64_t mgr = LD64(self + 0x190), t = mono_ms();
+        if (t - at >= 100 && mgr >= GUEST_LO && mgr < GUEST_HI) at = t, battle_presence(mgr);
+    }
     if (!server_match()) return;
     int id = LD8(self + 0x1f0);
     uint64_t mario = LD64(self + 0x28);
@@ -177,6 +183,34 @@ int rt_watch_choose(Cpu *c) {  // (tools/patches.py: 0x7f60's entry; >= 0: its a
     if (i >= 0) LOG("[spectate] watching player %d, %s\n", LD8(LD64(LD64(mgr + 0x110) + (uint64_t)i * 8) + 0x1f0), why);
     else LOG("[spectate] no course is moving: the game picks whom to watch\n");
     return i;
+}
+
+// A battle as the Discord status tells it (runtime/discord.c; from rt_remote_waiting - each other player's course,
+// each frame: 0x7760, the spectating step, didn't run in a bot match's play): seen just now, the players still in (the other
+// players whose knockout has played back, +0x158, aren't; the player is while its course takes input), the player's
+// KOs (its +0x1e4), watching another player (+0x2a8 state 10), the match over (+0x1c4)
+static _Atomic uint64_t g_battle_ms;
+static _Atomic int g_battle_left = -1, g_battle_kos = -1, g_battle_state;  // (state: 1 watching, 2 over)
+bool bots_battle_presence(int *left, int *kos, bool *watching, bool *over) {
+    uint64_t at = atomic_load(&g_battle_ms);
+    if (!at || mono_ms() - at > 1500) return false;
+    int st = atomic_load(&g_battle_state);
+    *left = atomic_load(&g_battle_left), *kos = atomic_load(&g_battle_kos), *watching = st == 1, *over = st == 2;
+    return true;
+}
+static void battle_presence(uint64_t mgr) {
+    uint64_t players = LD64(mgr + 0x110), me = LD64(mgr + 0x118);
+    if (players < GUEST_LO || players >= GUEST_HI) return;
+    extern bool game_in_play(void);  // (runtime/hle/game.c)
+    int left = game_in_play() ? 1 : 0;
+    for (int i = 0; i < 35; i++) {
+        uint64_t p = LD64(players + (uint64_t)i * 8);
+        if (is_remote(p) && !LD8(p + 0x158)) left++;
+    }
+    atomic_store(&g_battle_left, left);
+    atomic_store(&g_battle_kos, me >= GUEST_LO && me < GUEST_HI ? (int)LD32(me + 0x1e4) : -1);
+    atomic_store(&g_battle_state, LD8(mgr + 0x1c4) ? 2 : LD32(mgr + 0x2a8) == 10 ? 1 : 0);
+    atomic_store(&g_battle_ms, mono_ms());
 }
 
 void rt_spectate_frame(Cpu *c) {  // (tools/patches.py: 0x7760's entry, every frame of a match)

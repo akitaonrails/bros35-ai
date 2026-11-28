@@ -1,6 +1,10 @@
 // bros35-server: lobbies - players waiting for their match (see srv.h). A lobby opens for the first player who asks
-// for a match and takes everyone who asks after, until it is full or has waited long enough (g_cfg.lobby_wait_s);
-// then bots fill it to 35 and its players go to the relay together (match.c).
+// for a match and takes everyone who asks after, until it is full or has waited long enough; then bots fill it to 35
+// and its players go to the relay together (match.c). Long enough: each player's own wait for others, from when they
+// joined (their game's Wait for players setting, in its login: nex.c login_wait; g_cfg.lobby_wait_s for a game that
+// doesn't say) - the lobby closes when the first of them runs out, so nobody waits longer than they chose.
+// Real players only (a member's game on Bot matches: Players only): the whole lobby - its match gets no bots playing,
+// the places nobody took are out at GO (bots.c bots_go) - and it waits for a second player however long it takes.
 //
 // Each player's game is told it owns its lobby (nex.c auto_matchmake): it hears of every player joining (notification
 // 3001 - the other players as they come, then the bots when the lobby closes), and once it counts 35 it closes the
@@ -13,7 +17,7 @@
 
 typedef struct {
     NexConn *c;
-    uint64_t pid, joined_ms;
+    uint64_t pid, joined_ms, until_ms;  // (until: its wait for others runs out)
     bool handed_off;  // (told the relay's address and who is in)
     char token[48];   // (its relay login: match.c tells the players apart by it)
 } Member;
@@ -23,6 +27,7 @@ typedef struct Lobby {
     uint32_t gid;
     uint64_t created_ms;
     bool taking;  // (still taking players)
+    bool players;  // (real players only: a member asked)
     int n;
     Member m[MAX_PLAYERS];
 } Lobby;
@@ -44,18 +49,20 @@ uint32_t lobby_join(NexConn *c) {
         L->taking = true;
         L->next = g_lobbies;
         g_lobbies = L;
-        LOG("[lobby] lobby %u opens (it waits %d s for players)\n", L->gid, g_cfg.lobby_wait_s);
+        LOG("[lobby] lobby %u opens\n", L->gid);
     }
     Member *mb = &L->m[L->n++];
     memset(mb, 0, sizeof *mb);
     nex_ref(c);
-    mb->c = c, mb->pid = nex_pid(c), mb->joined_ms = now;
+    int wait_s = nex_wait_s(c) > 0 ? nex_wait_s(c) : g_cfg.lobby_wait_s;
+    if (nex_players_only(c) && !L->players) L->players = true, LOG("[lobby] lobby %u: real players only\n", L->gid);
+    mb->c = c, mb->pid = nex_pid(c), mb->joined_ms = now, mb->until_ms = now + (uint64_t)wait_s * 1000;
     uint8_t raw[24];
     rand_bytes(raw, sizeof raw);
     base64(raw, sizeof raw, mb->token, sizeof mb->token, true);
     uint32_t gid = L->gid;
-    LOG("[lobby] player %llx joins lobby %u (%d of %d players)\n", (unsigned long long)mb->pid, gid, L->n,
-        g_cfg.max_players);
+    LOG("[lobby] player %llx joins lobby %u (%d of %d players; waits %d s for others%s)\n", (unsigned long long)mb->pid,
+        gid, L->n, g_cfg.max_players, wait_s, nex_wait_s(c) > 0 ? ", its own" : "");
     if (L->n >= g_cfg.max_players) L->taking = false;  // (full: the next player gets a new lobby)
     pthread_mutex_unlock(&g_lk);
     return gid;
@@ -79,6 +86,15 @@ void lobby_leave(NexConn *c, bool disconnected) {
             i--;
         }
     pthread_mutex_unlock(&g_lk);
+}
+
+int lobby_waiting(void) {
+    int n = 0;
+    pthread_mutex_lock(&g_lk);
+    for (Lobby *L = g_lobbies; L; L = L->next)
+        if (L->taking) n += L->n;
+    pthread_mutex_unlock(&g_lk);
+    return n;
 }
 
 int gathering_pids(uint32_t gid, uint64_t out[35]) {
@@ -115,11 +131,11 @@ static void close_lobby(Lobby *L) {
     uint64_t pids[MAX_PLAYERS], bots[35];
     char tokens[MAX_PLAYERS][48];
     for (int i = 0; i < L->n; i++) pids[i] = L->m[i].pid, memcpy(tokens[i], L->m[i].token, 48);
-    int nb = match_create(L->gid, L->n, pids, (const char (*)[48])tokens, bots);
+    int nb = match_create(L->gid, L->n, pids, (const char (*)[48])tokens, bots, L->players);
     for (int i = 0; i < L->n; i++)
         for (int b = 0; b < nb; b++) nex_notify(L->m[i].c, bots[b], 3001, L->gid, bots[b], "", 1, NULL, 0);
-    LOG("[lobby] lobby %u closes after %.1f s: %d player(s) and %d bots\n", L->gid,
-        (double)(mono_ms() - L->created_ms) / 1000.0, L->n, nb);
+    LOG("[lobby] lobby %u closes after %.1f s: %d player(s) and %d %s\n", L->gid,
+        (double)(mono_ms() - L->created_ms) / 1000.0, L->n, nb, L->players ? "empty places (real players only)" : "bots");
     for (int i = 0; i < L->n; i++) nex_unref(L->m[i].c);
     L->n = 0;
 }
@@ -130,12 +146,15 @@ static void tick(void) {
     for (Lobby **pp = &g_lobbies; *pp;) {
         Lobby *L = *pp;
         bool all = true;
+        uint64_t until = UINT64_MAX;  // (the first of its players' waits to run out)
         for (int i = 0; i < L->n; i++) {
             Member *mb = &L->m[i];
             if (!mb->handed_off && now >= mb->joined_ms + 1000) hand_off(L, mb);
             all &= mb->handed_off;
+            if (mb->until_ms < until) until = mb->until_ms;
         }
-        if (L->taking && L->n && now >= L->created_ms + (uint64_t)g_cfg.lobby_wait_s * 1000) L->taking = false;
+        // (real players only: not before a second player is in)
+        if (L->taking && L->n && now >= until && !(L->players && L->n < 2)) L->taking = false;
         if (!L->n || (!L->taking && all)) {
             if (L->n) close_lobby(L);
             else LOG("[lobby] lobby %u closes: everyone left\n", L->gid);

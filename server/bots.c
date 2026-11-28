@@ -94,7 +94,8 @@ static void *handshake_thread(void *arg) {
     int bots = 0;
     for (int id = 0; id < 35; id++) bots += !m->is_human[id];
     pthread_mutex_unlock(&m->lk);
-    GhostPlan *gp = g_cfg.bots_idle ? NULL : ghosts_prepare(bots);  // (the runs on disk: read without the match's lock)
+    // (the runs on disk: read without the match's lock; real players only - nothing replayed)
+    GhostPlan *gp = g_cfg.bots_idle || m->no_bots ? NULL : ghosts_prepare(bots);
     pthread_mutex_lock(&m->lk);
     assign_bots(m);
     ghosts_apply(m, gp);
@@ -337,6 +338,14 @@ static void *play_thread(void *arg) {
 }
 
 void bots_go(Match *m) {
+    if (m->no_bots) {  // real players only (lobby.c): the places nobody took - the host's too - are out at GO
+        uint64_t now = mono_ms();
+        int out = 0;
+        for (int b = 0; b < 35; b++)
+            if (!m->is_human[b] && m->alive[b]) bots_knocked_out(m, b, 127, now, false), out++;
+        LOG("[match %u] real players only: the %d empty places are out at GO\n", m->gid, out);
+        return;
+    }
     if (g_cfg.bots_idle || m->bots_thread) return;
     m->bots_thread = true;
     match_ref(m);

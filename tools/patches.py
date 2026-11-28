@@ -33,10 +33,8 @@ patch(0x700000f2a0, 0xF81E0FF3,  # str x19, [sp, #-0x20]!
       lambda gen, a: ('{ extern int rt_practice_offline(uint64_t); if (rt_practice_offline(c->x[0])) { c->x[0] = 0; '
                       'return; } } { uint64_t ea = c->sp - 32; ST64(ea, c->x[19]); c->sp = ea; }'))
 
-# Enemy rules. A course area's loader (0x70000a7e70: x19 = the area, its name at +0x68) reads <name>.xml_, the
-# area's objects (0x70000a82d0: one 48-byte record each, its kind first), then <name>.dat. Right after the objects,
-# the instruction the call returns to, `ldrb w8, [sp]`, first lets runtime/hle/enemies.c change the kinds of the
-# course's enemies by its rules.
+# (The Enemies setting's hook - 0x70000a7fc4, as a course area's objects were read - is gone with it: user
+# 2026-11-27, "remove the enemies tab from the menu and that feature".)
 # Spectating (runtime/net/bots.c "spectating"). The match manager's spectating step (0x7000007760, every frame of a
 # match; manager in x0) first lets the runtime see which courses move and leave a watched one that stands still; the
 # pick of whom to watch (0x7000007f60: a player still in, at random) first asks for one whose course moves (>= 0:
@@ -47,6 +45,3 @@ patch(0x7000007f60, 0xD101C3FF,  # sub sp, sp, #0x70
       lambda gen, a: ('{ extern int rt_watch_choose(Cpu *); int pick = rt_watch_choose(c); '
                       'if (pick >= 0) { c->x[0] = (uint64_t)pick; return; } } c->sp -= 0x70;'))
 
-patch(0x70000a7fc4, 0x394003E8,  # ldrb w8, [sp]
-      lambda gen, a: ('{ extern void rt_course_area_loaded(uint64_t); rt_course_area_loaded(c->x[19]); } '
-                      'c->x[8] = LD8(c->sp);'))

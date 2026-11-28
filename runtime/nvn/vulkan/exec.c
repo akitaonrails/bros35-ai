@@ -4831,6 +4831,7 @@ static bool pause_fill(void) {
 // the X-ray view sat in the 16:9 middle and the scene without it showed at the sides.
 static bool spans_screen(Prog *pr, CmdRec *r, bool indexed);
 static bool wide_centred(void);
+static bool x_extent(Prog *pr, CmdRec *r, bool indexed, float *lo_out, float *hi_out);
 static bool ui_boxed(Prog *pr, CmdRec *r, bool indexed) {
     if (!(fabsf(pass_sx - pass_sy) > 0.01f * pass_sy && st.rt.ncolor && st.rt.color[0] &&
           renderer_texture_presented(st.rt.color[0])))
@@ -4895,6 +4896,13 @@ static bool ui_boxed(Prog *pr, CmdRec *r, bool indexed) {
     bool sc_full = st.scissor[0][0] <= 0 && st.scissor[0][1] <= 0 && st.scissor[0][0] + st.scissor[0][2] >= (int)rt->width &&
                    st.scissor[0][1] + st.scissor[0][3] >= (int)rt->height;
     bool fullscreen_fill = ntex == 0 && fullscreen_quad && (sc_full || !wide_centred());
+    // (centred: an untextured quad over the whole viewport is a fill only if it reaches the screen's sides. Super Mario
+    // Bros. 35's Matching screen draws one over each player's tile as it turns over: filling the window, each was
+    // widened from the middle with the rest of the screen and landed a column or two out, over other players' tiles)
+    if (fullscreen_fill && wide_centred()) {
+        float lo, hi;
+        if (x_extent(pr, r, indexed, &lo, &hi) && !(lo <= -0.99f && hi >= 0.99f)) fullscreen_fill = false;
+    }
     if (fullscreen_quad && !reads_scene && ntex == 1 && tex0_scaled) reads_scene = true;
     static uint64_t wide_frame = ~0ull;
     if (reads_scene) wide_frame = renderer_present_count();
@@ -5566,7 +5574,9 @@ static void draw_(CmdRec *r, bool indexed) {
         hud_far = floorf((tw - bw) * 0.5f);
         if (visor_film(g_cur_fs_hash)) hud_k = (float)pw / bw;
         else if (on_glass()) {}  // (in the box, every draw of it alike)
-        else if (place != HUD_MIDDLE && hud_far >= 1 && game_in_play()) {
+        // (not Super Mario Bros. 35's centred 2D screens: its course's side columns - the players' tiles, the target
+        // brackets on them - went out to the window's sides once game_in_play knew its courses, 2026-11-27)
+        else if (place != HUD_MIDDLE && hud_far >= 1 && !wide_centred() && game_in_play()) {
             if (helmet_frame(r)) hud_k = tw / bw;
             else if (!edge_overlay(g_cur_fs_hash)) {
                 hud = hud_side(pr, r, indexed, &hud_split);

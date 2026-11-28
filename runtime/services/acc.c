@@ -5,8 +5,6 @@
 #include "../ipc.h"
 #include "../settings.h"
 #include "../kernel.h"
-#include "../net/localnex.h"
-#include "../net/nextendo.h"
 #include <pthread.h>
 
 const uint8_t g_user_id[16] = {0x4c, 0x41, 0x52, 0x65, 0x63, 0x6f, 0x6d, 0x70, 0x01, 0, 0, 0, 0, 0, 0, 0x01};
@@ -38,7 +36,7 @@ static void profile(Service *s, IpcReq *req, IpcResp *resp) {
     }
 }
 
-// IAsyncContext: the account service's work done at once (the token comes from runtime/net/nextendo.c when asked)
+// IAsyncContext: the account service's work done at once
 static void async_context(Service *s, IpcReq *req, IpcResp *resp) {
     (void)s;
     static int seen[128];
@@ -61,26 +59,30 @@ static void async_context(Service *s, IpcReq *req, IpcResp *resp) {
     }
 }
 
-// The network service account (online play, runtime/net/nextendo.h): its id is the Nextendo account's PID, and its
-// identity token carries the account's NEX login token. Signed out: no account, and the game says it can't go online.
+// The network service account (online play, runtime/net/online.h): always there - a bros35 server and the bot
+// matches' own server take any login. Its id is 0 (the servers tell players apart themselves), its identity token a
+// stand-in.
 #define ACC_RESULT(desc) (124u | (uint32_t)(desc) << 9)  // (module 124: account)
 static void manager(Service *s, IpcReq *req, IpcResp *resp) {
     (void)s;
     static int seen[256];
     if (req->cmd < 256 && !seen[req->cmd]++) LOG("[acc] network account: cmd %u\n", req->cmd);
     switch (req->cmd) {
-    case 0:  // CheckAvailability
-        if (!nextendo_signed_in() && !local_match_active() && !custom_server_active()) { resp->result = ACC_RESULT(280); LOG("[acc] online: not signed in to Nextendo\n"); }
-        break;
-    case 1: OUT(uint64_t, 0) = nextendo_account_id(); resp_size(resp, 8); break;  // GetAccountId
+    case 0: break;  // CheckAvailability (a bros35 server or the bot matches' own: available either way)
+    case 1: OUT(uint64_t, 0) = 0; resp_size(resp, 8); break;  // GetAccountId
     case 2: case 170:  // EnsureIdTokenCacheAsync, LoadNetworkServiceLicenseKindAsync
         ipc_return_object(resp, service_new("IAsyncContext", async_context, NULL));
         break;
     case 3: case 4: {  // LoadIdTokenCache(Deprecated)(out buffer) -> u32 size
         IpcBuf *b = out_buf(req, 0);
         static char tok[4096];
-        bool ok = nextendo_id_token(tok, sizeof tok);
-        if (!ok && (local_match_active() || custom_server_active())) ok = true, snprintf(tok, sizeof tok, "bros35-local-match");  // (the local / bros35 server takes any)
+        // (a bros35 server and the local one take any; it carries the player's Wait for players for the server's
+        // lobby: server/nex.c login_wait)
+        bool ok = true;
+        // (";players=1": Bot matches: Players only - the server's lobby starts with real players only, no bots:
+        // server/nex.c login_players)
+        snprintf(tok, sizeof tok, "bros35-match;wait=%d%s", g_settings.match_wait,
+                 g_settings.bot_matches == BOTS_PLAYERS ? ";players=1" : "");
         size_t n = ok ? strlen(tok) : 0;
         if (b && b->size) {
             memset((void *)(uintptr_t)b->addr, 0, b->size);
@@ -99,7 +101,7 @@ static void manager(Service *s, IpcReq *req, IpcResp *resp) {
             memcpy(nas, "2000-01-01", 10);  // (birthday: an adult's, nothing gated)
         }
         if (req->nb && req->b[0].size && req->b[0].addr) memset((void *)(uintptr_t)req->b[0].addr, 0, req->b[0].size);
-        OUT(uint64_t, 0) = nextendo_account_id();
+        OUT(uint64_t, 0) = 0;
         resp_size(resp, 8);
         break;
     }

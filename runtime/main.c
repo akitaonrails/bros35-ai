@@ -263,7 +263,6 @@ int main(int argc, char **argv) {
         return prime_prepare(options.game);
     }
     if (options.play && !prime_game_ready(root)) skip_launcher = false;
-    { extern void nextendo_init(void); nextendo_init(); }  // the saved online sign-in (runtime/net/nextendo.h)
     {   // (known from here: the start screen reads game files too - the shader list, runtime/nvn/vulkan/exec.c)
         char romfs[1024];
         snprintf(romfs, sizeof romfs, "%s/romfs", root);

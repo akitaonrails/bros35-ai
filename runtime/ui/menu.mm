@@ -23,7 +23,6 @@ extern "C" {
 #include "../nvn/dlss.h"
 #include "../nvn/fsr.h"
 #include "../hle/wiimote.h"
-#include "../hle/enemies.h"
 #include "menu.h"
 void input_reset(void);
 void controls_bindings_draw(float scale);  // controls_ui.mm
@@ -32,8 +31,6 @@ void controls_bindings_draw(float scale);  // controls_ui.mm
 #include "../mods.h"
 #include "../hle/atmocheats.h"
 #include "../discord.h"
-#include "../net/nextendo.h"
-#include "../net/tls.h"
 }
 
 // ------------------------------------------------------------------ state shared with the main thread
@@ -500,19 +497,10 @@ static void tab_display(void) {
     {   // (runtime/hle/game.c widescreen_allowed / wide_frame; the renderers' output_scale reshape)
         const char *aspects[] = {"Unlocked", "Original 16:9"};
         opt_choice("Aspect ratio", &g_settings.aspect, aspects, 2, ASPECT_UNLOCKED,
-                   "Unlocked: a window wider than 16:9 - an ultrawide screen, 21:9 or 32:9 - shows more of the world "
-                   "to the sides instead of black bars. The HUD keeps its shape (HUD position: where its side pieces "
-                   "go), the pause screens fill the screen (Pause screen), and the title screen stays 16:9. Original "
-                   "16:9: the game's own framing, with bars.");
-    }
-    {   // (runtime/nvn/vulkan/exec.c hud_side)
-        const char *places[] = {"Screen edges", "21:9", "Middle 16:9"};
-        opt_choice("HUD position", &g_settings.hud, places, 3, HUD_EDGES,
-                   "On a screen wider than 16:9, with the aspect ratio unlocked: where the HUD's side pieces go - the "
-                   "radar, map, visor and beam icons, missile count and the frames around them. Screen edges: out to "
-                   "the sides of the screen. 21:9: as far as a 21:9 screen's edges - on a 32:9 screen, nearer the "
-                   "middle. Middle 16:9: where the game puts them, in the middle of the screen. The energy bar stays "
-                   "in the middle.");
+                   "Unlocked: a window wider than 16:9 - an ultrawide screen, 21:9 or 32:9 - is filled to its sides "
+                   "with the game's own backgrounds instead of black bars; the course, the other players' screens and "
+                   "the menus keep their 16:9 place and size in the middle. Original 16:9: the game's own framing, "
+                   "with bars.");
     }
     {   // (runtime/nvn/vulkan/exec.c pause_fill)
         const char *fits[] = {"Fill the screen", "Middle 16:9"};
@@ -521,9 +509,6 @@ static void tab_display(void) {
                    "(inventory, log book, options). Fill the screen: stretched sideways to the screen's edges - on a "
                    "32:9 screen, twice as wide. Middle 16:9: as the game draws them, in the middle of the screen.");
     }
-    opt_toggle("Crosshair", &g_settings.crosshair, true,
-               "The aiming crosshair in the middle of the Combat Visor (and the Pointer control scheme's). Off: no "
-               "crosshair; the lock-on, scan and grapple markers still show what you can target.");
     bool fs = window_fullscreen();
     if (opt_toggle("Fullscreen", &fs, false, "Fills the screen. Also: F11, Alt+Enter or Cmd+Ctrl+F.")) {
         g_settings.fullscreen = fs;
@@ -717,27 +702,11 @@ static void tab_display(void) {
                  progs, pipes);
         opt_toggle("Pre-load shaders", &g_settings.preload_shaders, false, d);
     }
-    // (texture mods: the Mods tab; LAS Recomp's "Remove blur" and "Hide Hero Mode icon" are gone: Link's Awakening only)
-    // Steam Deck presets (settings.c settings_steam_deck_preset; a Deck's first start takes the 30 fps one)
-    opt_section(settings_on_steam_deck() ? "Steam Deck" : "Steam Deck / handhelds");
-    if (opt_button("Preset: steady 30 fps",
-                   "Sets the options above for a Steam Deck (or a similar handheld): 30 fps at full game speed, "
-                   "rendered at the screen's own resolution (1280 x 720 on the Deck), 4x texture filtering, no "
-                   "anti-aliasing. The smoothest choice when 60 isn't steady."))
-        settings_steam_deck_preset(30);
-    if (opt_button("Preset: 60 fps",
-                   "Sets the options above for 60 fps on a Steam Deck: rendered at 75% of the screen's resolution "
-                   "(960 x 540 on the Deck) and scaled up with AMD FSR 1, 2x texture filtering, no anti-aliasing. "
-                   "Turn on Show FPS to see whether it holds 60 where you play; if not, the 30 fps preset is "
-                   "smoother."))
-        settings_steam_deck_preset(60);
+    // (Metroid Prime's HUD position, Crosshair and Steam Deck presets are gone: user 2026-11-27)
     opt_end();
 }
 
-extern "C" bool motion_available(void);  // runtime/hle/motion.c
-extern "C" const char *motion_direct(void);
-
-// Gameplay: Metroid Prime's own options (runtime/hle/game.c, motion.c), live
+// Gameplay: the player's name, online play and Discord, live
 static void tab_gameplay(void) {
     opt_begin("##gameplay", ImGui::GetFontSize() / 34);
     opt_section("Player");
@@ -756,452 +725,88 @@ static void tab_gameplay(void) {
             LOG("[settings] player name changed\n");
         }
     }
-    opt_section("Enemies");
-    {   // (runtime/hle/enemies.c)
-        static std::vector<const char *> names;
-        if (names.empty())
-            for (int m = 0; m < enemy_mode_count(); m++) names.push_back(enemy_mode_label(m));
-        if (opt_choice("Enemies", &g_settings.enemies, names.data(), (int)names.size(), ENEMIES_NORMAL,
-                       "Which enemies the courses have. Normal: their own. Party: every enemy a surprise, picked "
-                       "from all kinds (the same mix on a course each time). All Goombas, All Bowsers and the rest: "
-                       "every enemy on every course is that one. Fire bars, cannons and the Cheep Cheeps that leap "
-                       "out in schools stay as they are.\n\nIn Course Practice and bot matches on this computer; "
-                       "a battle against other players always has the courses' own enemies (their games follow "
-                       "yours from your input alone). From the next course on."))
-            settings_save();
-    }
+    // (Enemies - Normal, Party, All Goombas... - was here: gone with its feature, user 2026-11-27)
     opt_section("Online");
-    {
-        char user[64], msg[200];
-        uint64_t pid = 0;
-        NxState st = nextendo_state(user, sizeof user, &pid, msg, sizeof msg);
-        static char email[256], password[256];
-        std::string about =
-            "35-Player Battle and the game's other online modes play on Nextendo Network (nextendo.network), a "
-            "community-run server for the Switch's online games, which bros35 uses with its OK. Sign in with your "
-            "Nextendo account (make one on nextendo.network and confirm your email). bros35 keeps the sign-in "
-            "Nextendo gives back (for 30 days), never your password.";
-        if (!tls_available()) about += "\n\nThis build has no TLS, so it can't go online.";
-        if (msg[0]) about += std::string("\n\n") + msg;
-        // (Nextendo's rows: in game only - user 2026-11-22, "remove the nextendo from the launcher")
-        extern bool menu_in_game(void);
-        if (menu_in_game()) {
-            {   // bros35's application id on Nextendo (they only answer applications registered with them)
-                static char id[sizeof g_settings.nextendo_app_id];
-                if (!opt_text_editing("App ID")) snprintf(id, sizeof id, "%s", g_settings.nextendo_app_id);
-                if (opt_text("App ID", id, sizeof id, "from nextendo.network/developers",
-                             "Nextendo only answers applications registered with it. Register bros35 on "
-                             "nextendo.network/developers (a public desktop application, redirect "
-                             "http://127.0.0.1/callback, permissions identity and game.matchmaking) and put the "
-                             "application's ID (its client_id) here.")) {
-                    char *p = id;
-                    while (*p == ' ') p++;
-                    snprintf(g_settings.nextendo_app_id, sizeof g_settings.nextendo_app_id, "%s", p);
-                    for (char *q = g_settings.nextendo_app_id; *q; q++)
-                        if ((unsigned char)*q <= ' ') { *q = 0; break; }
-                    settings_save();
-                    LOG("[settings] Nextendo app ID %s\n", g_settings.nextendo_app_id[0] ? "set" : "cleared");
-                }
-            }
-            if (st == NX_SIGNED_IN) {
-                char v[100];
-                snprintf(v, sizeof v, "%s", user);
-                opt_action("Nextendo account", v, about.c_str(), true);
-                if (opt_action("Sign out", "", "Forget the sign-in: online modes need you to sign in again."))
-                    nextendo_sign_out();
-            } else {
-                // Email sign-in only. The browser sign-in ("Sign in with Nextendo") can't finish on the Steam Deck
-                // in Game Mode - there's no browser to catch the http://127.0.0.1 redirect - and while it waited (up
-                // to five minutes) the sign-in sat in NX_SIGNING_IN, which disabled this button, so you couldn't sign
-                // in at all.
-                opt_text("Email", email, sizeof email, "your Nextendo account's email", about.c_str());
-                opt_text("Password", password, sizeof password, "", about.c_str(), ImGuiInputTextFlags_Password);
-                if (st == NX_SIGNING_IN || !email[0] || !password[0] || !tls_available()) opt_disable_next();
-                if (opt_action("Sign in with email", st == NX_SIGNING_IN ? msg : "", about.c_str())) {
-                    nextendo_sign_in_async(email, password);
-                    memset(password, 0, sizeof password);
-                }
-            }
-        }
-        {   // a bros35 server to play on instead of Nextendo (bros35-server, docs/server.md)
-            static char srv[sizeof g_settings.online_server];
-            if (!opt_text_editing("bros35 server")) snprintf(srv, sizeof srv, "%s", g_settings.online_server);
-            if (opt_text("bros35 server", srv, sizeof srv, "host or host:port",
-                         "Play 35-Player Battle on a bros35 server instead of Nextendo Network - no Nextendo account "
-                         "needed. Players there are matched together and bots fill the empty places. Enter its "
-                         "address as host or host:port (port 42400 if left out). Blank: Nextendo Network or bot "
-                         "matches as usual.")) {
-                char *p = srv;
-                while (*p == ' ') p++;
-                snprintf(g_settings.online_server, sizeof g_settings.online_server, "%s", p);
-                for (char *q = g_settings.online_server; *q; q++)
-                    if ((unsigned char)*q <= ' ') { *q = 0; break; }
-                settings_save();
-                LOG("[settings] bros35 server %s\n", g_settings.online_server[0] ? "set" : "cleared");
-            }
-        }
-        static const char *const bot_names[] = {"Auto", "Always", "Never"};
-        if (opt_choice("Bot matches", &g_settings.bot_matches, bot_names, 3, BOTS_AUTO,
-                       "35-Player Battle against 34 bots, played on this PC (no internet needed).\n\nAuto: when you "
-                       "aren't signed in to Nextendo Network, or nobody else is playing Super Mario Bros. 35 there "
-                       "right then. Always: every match. Never: always Nextendo Network's lobby (you'll wait for "
-                       "other players)."))
+    {   // the bros35 server 35-Player Battle plays on (bros35-server, docs/server.md; runtime/net/online.h). (Nextendo
+        // Network's sign-in and Bot matches were here until 2026-11-27: gone - user, "we have our own server")
+        static const char *const about =
+            "The server your 35-Player Battles are played on. It matches the players waiting there and fills the "
+            "empty places with its bots.\n\n"
+            "Any bros35 server works: enter its address, as host or host:port (port 42400 if left out).\n\n"
+            "Blank: every battle is against 34 bots on this computer, no internet needed.\n\n"
+            "Counts from the next battle.";
+        static char srv[sizeof g_settings.online_server];
+        if (!opt_text_editing("bros35 server")) snprintf(srv, sizeof srv, "%s", g_settings.online_server);
+        if (opt_text("bros35 server", srv, sizeof srv, "blank: bots on this computer", about)) {
+            char *p = srv;
+            while (*p == ' ') p++;
+            snprintf(g_settings.online_server, sizeof g_settings.online_server, "%s", p);
+            for (char *q = g_settings.online_server; *q; q++)
+                if ((unsigned char)*q <= ' ') { *q = 0; break; }
             settings_save();
+            LOG("[settings] bros35 server %s\n", !g_settings.online_server[0] ? "cleared: bot matches on this computer"
+                                                 : !strcmp(g_settings.online_server, ONLINE_SERVER_DEFAULT) ? "set to the default"
+                                                                                                            : "set");
+        }
+        char d[300];
+        snprintf(d, sizeof d, "Puts the bros35 server back to the default one: %s.", ONLINE_SERVER_DEFAULT);
+        if (!strcmp(g_settings.online_server, ONLINE_SERVER_DEFAULT)) opt_disable_next();  // (already)
+        if (opt_button("Reset server", d)) {
+            snprintf(g_settings.online_server, sizeof g_settings.online_server, "%s", ONLINE_SERVER_DEFAULT);
+            settings_save();
+            LOG("[settings] bros35 server reset to the default\n");
+        }
+        // (runtime/net/localnex.c local_match_decide; back 2026-11-27 for the bros35 server: user)
+        static const char *const bot_names[] = {"Auto", "Always", "Never", "Players only"};
+        bool none = !g_settings.online_server[0];
+        if (none) opt_disable_next();
+        if (opt_choice("Bot matches", &g_settings.bot_matches, bot_names, 4, BOTS_AUTO,
+                       "Where your 35-Player Battles are played.\n\n"
+                       "AUTO\nAs a battle starts, the server above is asked whether anyone is waiting. Someone is: "
+                       "you join them there. Nobody is, or no answer: you play 34 bots on this computer, at once.\n\n"
+                       "ALWAYS\nEvery battle is against 34 bots on this computer. Starts at once, no internet "
+                       "needed.\n\n"
+                       "NEVER\nEvery battle is on the server. You wait in its lobby (Wait for players), then its "
+                       "bots fill the empty places.\n\n"
+                       "PLAYERS ONLY\nAs on Nintendo's servers: every battle is on the server, against real players "
+                       "only - no bots. After your wait, the battle starts with everyone in the lobby; the empty "
+                       "places are out at GO. Alone, you wait until someone joins. A battle with anyone on Players "
+                       "only has no bots, for everyone in it.\n\n"
+                       "These work with whichever bros35 server is entered above.", false))
+            settings_save();
+        {   // the player's wait for others in the server's lobby (sent in the game's login: server/nex.c login_wait)
+            static const int waits[] = {5, 10, 20, 30, 45, 60, 90};
+            static const char *const names[] = {"5 seconds", "10 seconds", "20 seconds", "30 seconds", "45 seconds",
+                                                "1 minute", "1.5 minutes"};
+            enum { NW = 7, DEFAULT_AT = 5 };
+            int wi = DEFAULT_AT;
+            for (int i = 0; i < NW; i++)
+                if (g_settings.match_wait >= waits[i]) wi = i;  // (a value from bros35.ini between two: the lower)
+            if (none || g_settings.bot_matches == BOTS_ALWAYS) opt_disable_next();
+            if (opt_choice("Wait for players", &wi, names, NW, DEFAULT_AT,
+                           "How long you wait in the server's lobby for other players. Then its bots fill the empty "
+                           "places and the battle starts.\n\n"
+                           "Players who join meanwhile play with you. With different waits in one lobby, the "
+                           "shortest one counts.\n\n"
+                           "Only for battles on the server: bots on this computer start at once.", false)) {
+                g_settings.match_wait = waits[wi];
+                settings_save();
+            }
+        }
     }
-    opt_section("Camera");
-    {
-        float fov = (float)g_settings.fov;
-        const double pi = 3.14159265358979;
-        double across = 2 * atan(tan(g_settings.fov * pi / 360) * 16 / 9) * 180 / pi;
-        char d[400];
-        snprintf(d, sizeof d, "How much of the world the view takes in, in degrees from top to bottom. 55 is the game's "
-                              "own. Wider shows more around you (and makes the world look farther away); the visor "
-                              "and HUD stay as they are. Cutscenes keep their own framing.\n\nNow %d degrees, %.0f across "
-                              "a 16:9 screen.", g_settings.fov, across);
-        if (opt_slider("Field of view", &fov, FOV_MIN, FOV_MAX, 1, FOV_GAME, "%g", d)) g_settings.fov = (int)lroundf(fov);
-    }
-    {
-        float wfov = (float)g_settings.weapon_fov;
-        char d[400];
-        snprintf(d, sizeof d, "The arm cannon is drawn as at this field of view, whatever the view's: at 55, the game's "
-                              "own, it keeps its size and place on screen when you widen the view (with the view's, a "
-                              "wide view shrinks it towards the middle). Its shots and effects go with it. Set it to "
-                              "the field of view above (now %d) to have it widen with the view.", g_settings.fov);
-        if (opt_slider("Weapon field of view", &wfov, FOV_MIN, FOV_MAX, 1, FOV_GAME, "%g", d))
-            g_settings.weapon_fov = (int)lroundf(wfov);
-    }
-    opt_section("Motion");
-    {
-        char d[1100], src[96];
-        const char *direct = motion_direct();
-        if (direct) snprintf(src, sizeof src, "the %s's own gyro, read beside Steam Input", direct);
-        else snprintf(src, sizeof src, "%s", motion_available() ? "gyro found" : "no gyro found");
-        snprintf(d, sizeof d, "Your controller's gyro drives the game's own motion aiming, as a Joy-Con or Pro "
-                              "Controller does on the Switch. Pick it in the game: pause, Options -> Controls -> "
-                              "Control Scheme -> Pointer (aim and turn by pointing, as on the Wii) or Hybrid (sticks, "
-                              "aiming by motion). The game then asks to calibrate: lay the controller flat for a "
-                              "moment.\n\nNeeds a controller with a gyro: Steam Deck, Steam Controller, DualSense, "
-                              "DualShock 4, Switch Pro Controller, Joy-Con (Xbox controllers have none). Played through "
-                              "Steam Input too: Steam's stand-in controller has no gyro, so the real one's is read "
-                              "directly, and Steam keeps the buttons and sticks.\n\nYour controller: %s.", src);
-        opt_toggle("Gyro aiming", &g_settings.gyro, true, d);
-    }
-    opt_section("Cutscenes");
-    opt_toggle("Skip any cutscene", &g_settings.skippable_cutscenes, false,
-               "Every cutscene can be skipped with the game's own skip prompt, the first time too. The game normally "
-               "lets you skip only the ones you've seen before.");
+    // (Metroid Prime's Camera, Gyro aiming, Skip any cutscene and Suit colors are gone: user 2026-11-27)
 #ifndef __ANDROID__
     opt_section("Discord");
     {   // runtime/discord.c (issue #96)
         char d[700];
-        snprintf(d, sizeof d, "Your Discord profile shows what you're playing: the world Samus is in, your item "
-                              "percentage and how long you've played, as games with Discord support do.\n\n"
+        snprintf(d, sizeof d, "Your Discord profile shows that you're playing Super Mario Bros 35, and what: a "
+                              "35-Player Battle (players still in, your KOs), Course Practice and its course, or "
+                              "the menus - and for how long, as games with Discord support do.\n\n"
                               "Needs the Discord app running on this computer: bros35 tells it, and nothing "
                               "else. Turning this off clears it at once.\n\n%s", discord_status_text());
         if (opt_toggle("Discord status", &g_settings.discord, true, d)) settings_save();
     }
 #endif
-    opt_section("Suit");
-    {   // runtime/nvn/vulkan/suitmods.c
-        static const char *const styles[SUIT_STYLES] = {"Original", "Custom"};
-        static const char *const where =
-            "\n\nEvery suit changes: Power, Varia, Gravity and Phazon. You see it on the pause screen's Samus "
-            "(Inventory, X to look closer), in cutscenes and anywhere else she's shown. The visor, the suit's lights, "
-            "the arm cannon in your view and the morph ball keep their colors.\n\nMade from your own game files as the "
-            "suit loads: a change shows within a second.";
-        char d[900];
-        snprintf(d, sizeof d, "Samus' suit in other colors. Original: the game's. Custom: your own, below.%s", where);
-        opt_choice("Suit colors", &g_settings.suit_style, styles, SUIT_STYLES, SUIT_ORIGINAL, d, true);
-        if (g_settings.suit_style == SUIT_CUSTOM) {
-            opt_indent(1);
-            snprintf(d, sizeof d, "The helmet's color: its shell, the brow over the visor and the bulbs at its "
-                                  "sides.%s", where);
-            opt_choice("Helmet", &g_settings.suit_helmet, g_suit_color_names, N_SUIT_COLORS, SUIT_COLOR_BLUE, d, true);
-            snprintf(d, sizeof d, "The armor's color: the Power Suit's chest and shoulders (maroon), the Varia and "
-                                  "Gravity Suits' chest, the Phazon Suit's light plates.%s", where);
-            opt_choice("Armor", &g_settings.suit_armor, g_suit_color_names, N_SUIT_COLORS, SUIT_COLOR_RED, d, true);
-            snprintf(d, sizeof d, "The rest of the suit: the gold arms and legs, the Varia Suit's shoulders, the "
-                                  "Gravity Suit's purple, the Phazon Suit's dark body.%s", where);
-            opt_choice("Body", &g_settings.suit_body, g_suit_color_names, N_SUIT_COLORS, SUIT_COLOR_WHITE, d, true);
-            opt_indent(-1);
-        }
-    }
-    opt_end();
-}
-
-// Cheats (runtime/hle/cheats.c), live
-// Upgrades: Samus' items in the game being played (runtime/hle/cheats.c: set as the game's pickups set them, on the
-// game's thread; kept by a save at a save station like any pickup)
-extern "C" int cheats_item(int item);  // its capacity, -1: no game in play
-extern "C" void cheats_item_set(int item, int capacity);
-extern "C" int cheats_item_most(int item);
-enum { IT_ICE = 1, IT_WAVE = 2, IT_PLASMA = 3, IT_MISSILES = 4, IT_BOMBS = 6, IT_POWER_BOMBS = 7, IT_FLAMETHROWER = 8,
-       IT_THERMAL = 9, IT_CHARGE = 10, IT_SUPER_MISSILE = 11, IT_GRAPPLE = 12, IT_XRAY = 13, IT_ICE_SPREADER = 14,
-       IT_SPACE_JUMP = 15, IT_MORPH_BALL = 16, IT_BOOST = 18, IT_SPIDER = 19, IT_GRAVITY = 21, IT_VARIA = 22,
-       IT_PHAZON = 23, IT_TANKS = 24, IT_WAVEBUSTER = 28, IT_ARTIFACT = 29 };
-
-static const char *const UPGRADE_NOTE =
-    "\n\nChanges the game you're playing, as finding the item would (or as if you never had): a save at a save station "
-    "keeps it. Turning off something you need to get back out of where you are can leave you stuck.";
-
-static void item_toggle(const char *label, int item, const char *what) {
-    char d[700];
-    snprintf(d, sizeof d, "%s%s", what, UPGRADE_NOTE);
-    bool on = cheats_item(item) > 0;
-    if (opt_toggle(label, &on, false, d)) cheats_item_set(item, on ? 1 : 0);
-}
-
-static void upgrades_section(void) {
-    opt_section("Upgrades");
-    if (cheats_item(IT_MISSILES) < 0) {
-        hint("Load a save to set Samus' upgrades: her beams, visors, suits, missiles and the rest.");
-        return;
-    }
-    {
-        char d[700];
-        snprintf(d, sizeof d, "Every beam, visor, suit and morph ball upgrade, the space jump boots and the grapple "
-                              "beam, and as many missiles (250), power bombs (8) and energy tanks (14) as the game "
-                              "holds, all full. Not the Chozo artifacts (below).%s", UPGRADE_NOTE);
-        if (opt_button("Unlock all upgrades", d)) {
-            for (int i = 0; i <= IT_TANKS; i++) cheats_item_set(i, cheats_item_most(i));
-            cheats_item_set(IT_WAVEBUSTER, 1);
-        }
-    }
-    {
-        char d[700];
-        int m = cheats_item(IT_MISSILES), pb = cheats_item(IT_POWER_BOMBS), t = cheats_item(IT_TANKS);
-        snprintf(d, sizeof d, "How many missiles Samus can carry: the Missile Launcher holds 5, each expansion 5 more, "
-                              "up to 250. More fills them up.%s", UPGRADE_NOTE);
-        if (opt_int("Missiles", &m, 0, cheats_item_most(IT_MISSILES), 5, 0, "%d", d, "None")) cheats_item_set(IT_MISSILES, m);
-        snprintf(d, sizeof d, "How many power bombs Samus can carry: 4 with the Power Bomb itself, each expansion 1 "
-                              "more, up to 8. Needs the Morph Ball. More fills them up.%s", UPGRADE_NOTE);
-        if (opt_int("Power bombs", &pb, 0, cheats_item_most(IT_POWER_BOMBS), 1, 0, "%d", d, "None"))
-            cheats_item_set(IT_POWER_BOMBS, pb);
-        snprintf(d, sizeof d, "Each energy tank is 100 more energy, up to 14 (1499). More fills the energy up.%s",
-                 UPGRADE_NOTE);
-        if (opt_int("Energy tanks", &t, 0, cheats_item_most(IT_TANKS), 1, 0, "%d", d, "None")) cheats_item_set(IT_TANKS, t);
-    }
-    {   // the suits are items of their own; she wears the best she has (Phazon, Gravity, Varia): here, each comes with
-        // the ones before it, as in the game
-        static const char *const suits[] = {"Power Suit", "Varia Suit", "Gravity Suit", "Phazon Suit"};
-        int s = cheats_item(IT_PHAZON) > 0 ? 3 : cheats_item(IT_GRAVITY) > 0 ? 2 : cheats_item(IT_VARIA) > 0 ? 1 : 0;
-        char d[700];
-        snprintf(d, sizeof d, "The suit Samus wears, with the ones before it. Varia: no damage from heat (Magmoor "
-                              "Caverns). Gravity: moving freely under water, and seeing farther there. Phazon: Phazon "
-                              "doesn't hurt her.%s",
-                 UPGRADE_NOTE);
-        if (opt_choice("Suit", &s, suits, 4, 0, d, false)) {
-            cheats_item_set(IT_VARIA, s >= 1);
-            cheats_item_set(IT_GRAVITY, s >= 2);
-            cheats_item_set(IT_PHAZON, s >= 3);
-        }
-    }
-    opt_section("Beams");
-    item_toggle("Charge Beam", IT_CHARGE, "Hold fire to charge a stronger shot; needed for the beam combos.");
-    item_toggle("Ice Beam", IT_ICE, "Freezes enemies; opens white doors.");
-    item_toggle("Wave Beam", IT_WAVE, "Arcing electric shots; opens purple doors.");
-    item_toggle("Plasma Beam", IT_PLASMA, "Burning shots; opens red doors.");
-    item_toggle("Super Missile", IT_SUPER_MISSILE, "Power Beam combo: a charged shot with missiles.");
-    item_toggle("Ice Spreader", IT_ICE_SPREADER, "Ice Beam combo.");
-    item_toggle("Wavebuster", IT_WAVEBUSTER, "Wave Beam combo.");
-    item_toggle("Flamethrower", IT_FLAMETHROWER, "Plasma Beam combo.");
-    opt_section("Visors");
-    item_toggle("Thermal Visor", IT_THERMAL, "Sees heat: enemies in the dark, power conduits.");
-    item_toggle("X-Ray Visor", IT_XRAY, "Sees through walls: hidden platforms and invisible enemies.");
-    opt_section("Morph Ball");
-    item_toggle("Morph Ball", IT_MORPH_BALL, "Roll into a ball through narrow tunnels.");
-    item_toggle("Morph Ball Bomb", IT_BOMBS, "Bombs in morph ball form: break weak floors, bomb jump.");
-    item_toggle("Boost Ball", IT_BOOST, "Charge to boost the morph ball: half pipes.");
-    item_toggle("Spider Ball", IT_SPIDER, "The morph ball holds on to magnetic rails.");
-    opt_section("Movement");
-    item_toggle("Space Jump Boots", IT_SPACE_JUMP, "A second jump in the air.");
-    item_toggle("Grapple Beam", IT_GRAPPLE, "Swing from grapple points.");
-    opt_section("Chozo Artifacts");
-    static const char *const artifacts[12] = {"Truth", "Strength", "Elder", "Wild", "Lifegiver", "Warrior", "Chozo",
-                                              "Nature", "Sun", "World", "Spirit", "Newborn"};
-    for (int i = 0; i < 12; i++) {
-        char label[48];
-        snprintf(label, sizeof label, "Artifact of %s", artifacts[i]);
-        item_toggle(label, IT_ARTIFACT + i, "One of the twelve Chozo artifacts the Artifact Temple asks for to open "
-                                            "the way to the Impact Crater.");
-    }
-}
-
-static void open_mods_folder(void) {
-    char *cwd = SDL_GetCurrentDirectory();
-    char url[1200];
-    snprintf(url, sizeof url, "file:///%s%s", cwd ? cwd : "", mods_folder());
-    for (char *c = url; *c; c++) if (*c == '\\') *c = '/';
-    SDL_OpenURL(url);
-    SDL_free(cwd);
-}
-
-// Mods: emulator mods (runtime/mods.c - game files and cheat files made for Ryujinx / yuzu and the Switch, a folder
-// each in mods/: switched on and off, in order) and texture mods (runtime/nvn/vulkan/texmods.c)
-static void tab_mods(void) {
-    if (ImGui::IsWindowAppearing()) mods_scan();  // (the folder as it is when the tab opens)
-    opt_begin("##mods", ImGui::GetFontSize() / 34);
-    opt_section("Emulator mods");
-    static const char *how =
-        "Mods made for the Switch emulators (Ryujinx, yuzu and its successors) or a modded Switch: game file mods from "
-        "GameBanana and similar sites, and Atmosphere cheat files.\n\nTo add one, open the mods folder (below) and "
-        "unpack the mod's archive into a folder of its own there. Its romfs or cheats folder can be right inside that "
-        "folder, or where an archive for the Switch's SD card has it (atmosphere\\contents\\0100277011F1A000\\romfs); "
-        "bros35 finds it either way. Mods made for version 1.0.2 of Super Mario Bros. 35.";
-    int n = mods_count(), move_from = -1, move_to = -1;  // (a move: after the rows - the row keeps its id, and the cursor)
-    if (!n) opt_action("No mods in the mods folder", "", how, false);
-    for (int i = 0; i < n; i++) {
-        ModInfo m;
-        if (!mods_info(i, &m)) break;
-        char d[2400], parts[600] = "", value[32];
-        if (m.romfs[0]) {
-            size_t l = strlen(parts);
-            if (m.counted)
-                snprintf(parts + l, sizeof parts - l, "Game files: %d - at the game's last start %d of the game's "
-                         "files replaced, %d added%s.\n", m.romfs_files, m.replaced, m.added,
-                         m.covered ? " (a higher mod has some of the same files: its are used)" : "");
-            else snprintf(parts + l, sizeof parts - l, "Game files: %d.\n", m.romfs_files);
-        }
-        if (m.cheats[0]) {
-            size_t l = strlen(parts);
-            snprintf(parts + l, sizeof parts - l, "Cheat files: %d (switched in the Cheats tab).\n", m.cheat_files);
-        }
-        if (m.exefs[0]) {
-            size_t l = strlen(parts);
-            snprintf(parts + l, sizeof parts - l, "Code patches (.ips, .pchtxt): %d - not used: the game's code is "
-                     "compiled ahead of time, from the game files as they are.\n", m.exefs_files);
-        }
-        snprintf(d, sizeof d, "%s\nA or click: on / off. X (PlayStation: square) or Ctrl+Up: higher; Y (triangle) or "
-                 "Ctrl+Down: lower. When two mods have the same game file, the higher one's is used.\n\nChanges are "
-                 "used from the game's next start (Quit tab: Quit to Start Screen, then PLAY).",
-                 parts);
-        snprintf(value, sizeof value, "%d.", i + 1);  // (its place in the order, then its check box)
-        if (opt_check(m.name, m.on, value, d, false)) { mods_set_on(i, !m.on); settings_save(); }
-        if (ImGui::IsItemFocused()) {
-            // (X and Y, as key_from_pad has them: GamepadFaceUp / R3. FaceUp is also ImGui's "activate" - it switched
-            // the mod: the row's while it has the cursor)
-            ImGui::SetKeyOwner(ImGuiKey_GamepadFaceUp, ImGui::GetItemID());
-            ImGuiIO &io = ImGui::GetIO();
-            if (io.KeyCtrl)  // (Ctrl+Up / Down move the mod, not the cursor)
-                for (ImGuiKey k : {ImGuiKey_UpArrow, ImGuiKey_DownArrow}) ImGui::SetKeyOwner(k, ImGui::GetItemID());
-            bool up = ImGui::IsKeyPressed(ImGuiKey_GamepadFaceUp, false) || (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_UpArrow, false));
-            bool down = ImGui::IsKeyPressed(ImGuiKey_GamepadR3, false) || (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_DownArrow, false));
-            int to = up ? i - 1 : down ? i + 1 : i;
-            if (to != i && to >= 0 && to < n) move_from = i, move_to = to;
-        }
-    }
-    if (move_from >= 0) { mods_move(move_from, move_to); settings_save(); }
-    if (opt_button("Open the mods folder", n ? how : "Opens the mods folder, in bros35's folder: where mods go."))
-        open_mods_folder();
-    opt_section("Texture mods");
-    {   // (runtime/nvn/vulkan/texmods.c)
-        char d[1100];
-        snprintf(d, sizeof d,
-                 "Draws image files from the mods folder in place of the game's own textures: texture packs made for "
-                 "Super Mario Bros. 35. Each file is named after the texture it replaces, the way Dump textures "
-                 "names them (tex_<size>_<name>), in any folders under mods. PNG, or DDS (BC1 to BC7: smaller and "
-                 "faster for big packs); bigger than the original is fine. Packs for the GameCube or Wii game "
-                 "(Dolphin's) don't fit Remastered's models.\n\nFrom the next start. Found: %d replacement texture%s.",
-                 texmods_count(), texmods_count() == 1 ? "" : "s");
-        if (opt_toggle("Texture mods", &g_settings.texture_mods, true, d)) settings_save();
-        if (opt_toggle("Dump textures", &g_settings.dump_textures, false,
-                       "For making texture mods: every texture the game loads, as you play, is saved to the "
-                       "dump\\textures folder as a PNG named the way the mods folder wants it. Find the one you want to "
-                       "change, edit it (any size), and put it in mods.\n\nEach texture is saved once; loading is "
-                       "slower while this is on."))
-            settings_save();
-    }
-    opt_end();
-}
-
-// The emulator mods' Atmosphere cheat files (runtime/hle/atmocheats.c): each cheat switched on / off; master cheats
-// always on; those that can't run here, with why
-static void cheat_files_section(void) {
-    if (ImGui::IsWindowAppearing()) { mods_scan(); atmo_cheats_load(); }  // (the files as they are when the tab opens)
-    opt_section("Cheat files");
-    char how[900];
-    snprintf(how, sizeof how,
-             "Atmosphere cheat files - the cheats made for a modded Switch and the emulators - in an emulator mod's "
-             "cheats folder (Mods tab), named %s for this game (version 1.0.0). Cheats that change memory work; "
-             "those that change the game's code can't, as it's compiled ahead of time here.\n\nNew files are read "
-             "when this tab opens; cheats run 12 times a second while you play.",
-             atmo_cheats_file()[0] ? atmo_cheats_file() : "<build id>.txt");
-    int n = atmo_cheats_count();
-    if (!n) { opt_action("No cheat files in the mods", "", how, false); return; }
-    for (int i = 0; i < n; i++) {
-        AtmoCheat c;
-        if (!atmo_cheat_info(i, &c)) break;
-        char d[1500], label[480];
-        snprintf(label, sizeof label, "%s", c.name);
-        switch (c.kind) {
-        case ATMO_HEADING:
-            opt_disable_next();
-            opt_action(label, "", how, false);
-            continue;
-        case ATMO_MASTER:
-            snprintf(d, sizeof d, "From %s. A master cheat: always on, as on the Switch (the file's {...} entry).\n\n%s",
-                     c.mod, how);
-            opt_disable_next();
-            opt_action(label, "Always", d, false);
-            continue;
-        case ATMO_CODE: case ATMO_UNSUPPORTED:
-            snprintf(d, sizeof d, "From %s. Can't run here: %s.\n\n%s", c.mod, c.note, how);
-            opt_disable_next();
-            opt_action(label, "-", d, false);
-            continue;
-        default:
-            snprintf(d, sizeof d, "From %s.\n\n%s", c.mod, how);
-            if (opt_check(label, c.on, "", d, false)) { atmo_cheat_set(i, !c.on); settings_save(); }
-        }
-    }
-}
-
-static void tab_cheats(void) {
-    opt_begin("##cheats", ImGui::GetFontSize() / 34);
-    opt_section("Hints");
-    {   // (settings.c g_hint_waits: the game's own, 1 s, 30 s, 1..30 min)
-        static char names[N_HINT_WAITS][16];
-        static const char *ptrs[N_HINT_WAITS];
-        for (int i = 0; i < N_HINT_WAITS; i++) {
-            int s = g_hint_waits[i];
-            if (!s) snprintf(names[i], sizeof names[i], "Game's own");
-            else if (s < 60) snprintf(names[i], sizeof names[i], "%d sec", s);
-            else snprintf(names[i], sizeof names[i], "%d min", s / 60);
-            ptrs[i] = names[i];
-        }
-        int hi = settings_hint_wait_index(g_settings.hint_seconds);
-        if (opt_choice("Hint timer", &hi, ptrs, N_HINT_WAITS, 0,
-                       "The longest the game waits before a hint first shows where to go next. On its own it waits 15 "
-                       "to 40 minutes for most hints. 1 sec: as soon as the game has one for you. After it has shown, "
-                       "the game's own wait before showing it again stands (30 minutes) - L3 brings it back sooner. "
-                       "Hints the game shows right away still do.\n\nNeeds the game's own Hint System option on "
-                       "(pause menu, Options).", false))
-            g_settings.hint_seconds = g_hint_waits[hi];
-    }
-    opt_toggle("Hint on L3", &g_settings.hint_on_l3, true,
-               "Pressing the left stick in and letting go (keyboard: H - or whatever you bind to Left stick press, "
-               "Controls tab) shows the next hint now: the one the game is counting down to, or the last one again if you're still "
-               "on your way. The game itself does nothing with that button.\n\nNeeds the game's own Hint System "
-               "option on (pause menu, Options), and a hint the game has for you - early on, and right after you've "
-               "found what the last one pointed to, there may be none.");
-    opt_section("Samus");
-    opt_toggle("Infinite energy", &g_settings.inf_energy, false,
-               "Hits still land (the flash, the knockback) but take no energy, however hard they hit, and the energy "
-               "stays full.");
-    opt_toggle("Infinite missiles", &g_settings.inf_missiles, false,
-               "Missiles stay full, the beam combos' too. Needs the Missile Launcher (and holds as many as you've "
-               "found room for).");
-    opt_toggle("Infinite power bombs", &g_settings.inf_power_bombs, false,
-               "Power bombs stay full once you have them.");
-    opt_section("Unlocks");
-    opt_toggle("Hard difficulty", &g_settings.unlock_hard, false,  // (runtime/hle/cheats.c rt_frontend_think; #64)
-               "Hard on the new-game Difficulty screen without finishing the game first. It's the game's own Hard: "
-               "among other things, a hit takes about half again as much energy.\n\nUnlocked the way finishing the "
-               "game does it, on the game's title menus (if you're playing: Quit tab, Quit to Start Screen, then "
-               "PLAY). The game saves it, so Hard stays once this is off. Finishing on Normal afterwards doesn't "
-               "unlock the Extras item a first finish brings.");
-    upgrades_section();
-    cheat_files_section();
     opt_end();
 }
 
@@ -1308,74 +913,6 @@ static void tab_quit(float scale, bool in_game) {
     opt_end();
 }
 
-// (LAS Recomp's Movement - "D-pad moves Link" would take Metroid Prime's visor / beam d-pad - and Button prompts -
-// its glyph sheets - aren't shown)
-// Controls tab, "Wii Remote" (runtime/hle/wiimote.c): status, the IR camera's view, the pointer's calibration
-static void wiimote_section(void) {
-    float k = ImGui::GetFontSize() / 34;
-    WiimoteState w;
-    wiimote_state(&w);
-    bool on = g_settings.wiimote;
-    if (ImGui::Checkbox("Use a Wii Remote", &on)) { g_settings.wiimote = on; settings_save(); }
-    ImGui::SameLine(0, 30 * k);
-    if (!on) ImGui::TextDisabled("off");
-    else if (!w.connected) ImGui::TextColored(theme::text_dim, "Looking for one...");
-    else ImGui::TextColored(theme::accent, "%s: battery %.0f%%%s", w.name, w.battery, w.nunchuk ? ", Nunchuk" : ", no Nunchuk");
-    if (!on || !w.connected) {
-        hint("Mayflash DolphinBar: set it to mode 4 (its mode button until light 4), plug it in, press its sync button "
-             "and the remote's red sync button (under the battery cover). A remote paired with the PC's own Bluetooth "
-             "works too. The game finds it within a few seconds.");
-        return;
-    }
-    // the camera's view (1024 x 768) with its dots, the screen as the pointer's area sees it, and the pointer
-    float bw = fminf(ImGui::GetContentRegionAvail().x * 0.55f, 480 * k), bh = bw * 0.75f;
-    ImVec2 o = ImGui::GetCursorScreenPos();
-    ImDrawList *dl = ImGui::GetWindowDrawList();
-    dl->AddRectFilled(o, ImVec2(o.x + bw, o.y + bh), IM_COL32(8, 12, 20, 255), 6 * k);
-    dl->AddRect(o, ImVec2(o.x + bw, o.y + bh), theme::u32(theme::text_dim), 6 * k);
-    for (int i = 0; i < 4; i++)  // (the camera's image mirrored sideways, as the pointer reads it: wiimote.c pointer_raw)
-        if (w.dots[i].valid)
-            dl->AddCircleFilled(ImVec2(o.x + bw * (1 - w.dots[i].x / 1024.0f), o.y + bh * (w.dots[i].y / 768.0f)),
-                                6 * k, IM_COL32(255, 255, 255, 255));
-    float area = g_settings.wiimote_area, mx = g_settings.wiimote_mid[0], my = g_settings.wiimote_mid[1];
-    ImVec2 c(o.x + bw * 0.5f, o.y + bh * 0.5f);
-    ImVec2 sa(c.x + (mx - area) * bw * 0.5f, c.y - (my + area) * bh * 0.5f), sb(c.x + (mx + area) * bw * 0.5f, c.y - (my - area) * bh * 0.5f);
-    dl->AddRect(sa, sb, theme::u32(theme::heading), 0, 0, 2 * k);  // (the screen within the camera's view)
-    if (w.pointer_valid) {
-        ImVec2 p(c.x + (mx + w.pointer[0] * area) * bw * 0.5f, c.y - (my + w.pointer[1] * area) * bh * 0.5f);
-        dl->AddLine(ImVec2(p.x - 10 * k, p.y), ImVec2(p.x + 10 * k, p.y), theme::u32(theme::accent), 3 * k);
-        dl->AddLine(ImVec2(p.x, p.y - 10 * k), ImVec2(p.x, p.y + 10 * k), theme::u32(theme::accent), 3 * k);
-    }
-    ImGui::Dummy(ImVec2(bw, bh));
-    ImGui::SameLine(0, 24 * k);
-    ImGui::BeginGroup();
-    ImGui::TextUnformatted(w.pointer_valid ? "Sensor bar: seen" : "Sensor bar: not seen");
-    if (w.pointer_valid) ImGui::Text("Pointer: %+.2f, %+.2f", w.pointer[0], w.pointer[1]);
-    static uint64_t calibrate_at;  // (a countdown: click, then point at the screen's middle)
-    uint64_t now = SDL_GetTicks();
-    if (calibrate_at && now >= calibrate_at) {
-        calibrate_at = 0;
-        if (wiimote_calibrate_middle()) settings_save();
-    }
-    if (calibrate_at) ImGui::Text("Point at the middle of the screen... %llu", (unsigned long long)((calibrate_at - now) / 1000 + 1));
-    else if (ImGui::Button("Center the pointer")) calibrate_at = now + 3000;
-    float a = g_settings.wiimote_area;
-    ImGui::SetNextItemWidth(220 * k);
-    if (ImGui::SliderFloat("Pointer area", &a, 0.2f, 1.0f, "%.2f")) g_settings.wiimote_area = a;
-    if (ImGui::IsItemDeactivatedAfterEdit()) settings_save();
-    float sm = g_settings.wiimote_smooth;
-    ImGui::SetNextItemWidth(220 * k);
-    if (ImGui::SliderFloat("Smoothing", &sm, 0.0f, 0.9f, "%.2f")) g_settings.wiimote_smooth = sm;
-    if (ImGui::IsItemDeactivatedAfterEdit()) settings_save();
-    ImGui::EndGroup();
-    hint("Aiming uses the game's own Pointer controls: pause, Options -> Controls -> Control Scheme -> Pointer (it "
-         "asks to calibrate: lay the remote down for a moment). Laid out like Metroid Prime: Trilogy: A shoots, B "
-         "jumps, Z locks on, C morphs, + fires a missile, the d-pad picks visors, hold - and push the stick to pick "
-         "a beam, 2 the map, 1 the pause menu, the Nunchuk's stick moves. Center the pointer once (it remembers): point at the middle of "
-         "your screen and press Home - or click the button, then point there. A smaller area needs less movement to "
-         "reach the screen's edges; the game's own Aim Sensitivity sets how fast the view turns.");
-}
-
 // The controller's sticks: each one's dead zone (runtime/hle/input.c dead_zone), with a picture of where the stick is
 // - full tilt the ring, the dead zone the shaded middle, the dot lit once it's past it.
 extern "C" bool input_raw_sticks(float out[4]);
@@ -1393,12 +930,6 @@ static void sticks_section(void) {
         dl->AddCircleFilled(c, r, IM_COL32(8, 12, 20, 255));
         dl->AddCircle(c, r, theme::u32(theme::text_dim), 0, 1.5f * k);
         if (dz > 0) dl->AddCircleFilled(c, fmaxf(r * dz, 2 * k), IM_COL32(70, 84, 108, 255));
-        if (i == 0 && g_settings.straight_deg > 0) {  // (the straight-ahead wedges: up and down)
-            float a = g_settings.straight_deg * 3.14159265f / 180;
-            for (int s = -1; s <= 1; s += 2)
-                dl->AddTriangleFilled(c, ImVec2(c.x - r * sinf(a), c.y + s * r * cosf(a)),
-                                      ImVec2(c.x + r * sinf(a), c.y + s * r * cosf(a)), IM_COL32(50, 62, 84, 255));
-        }
         float m = 0;
         if (have) {
             float x = raw[2 * i], y = raw[2 * i + 1];
@@ -1423,23 +954,8 @@ static void sticks_section(void) {
         ImGui::EndGroup();
     }
     hint("A stick inside its dead zone counts as let go: one that rests a little off its middle - most do - no longer "
-         "walks Samus or turns the view. Past it the stick counts up from zero, so full tilt is still full. 5% to start "
-         "with; raise it if the dot stays lit with the stick let go, lower it if small moves are lost. To look up "
-         "and down the other way with the stick, use the game's own setting: pause, Options -> Controls -> Invert "
-         "Y-Axis.");
-    {   // (runtime/hle/input.c straight_snap)
-        ImGui::TextUnformatted("Left stick straight ahead");
-        float deg = (float)g_settings.straight_deg;
-        ImGui::SetNextItemWidth(220 * k);
-        if (ImGui::SliderFloat("##straight", &deg, 0, STRAIGHT_MAX, deg < 0.5f ? "Off" : "%.0f degrees"))
-            g_settings.straight_deg = (int)lroundf(deg);
-        if (ImGui::IsItemDeactivatedAfterEdit()) settings_save();
-        hint("The left stick pushed within this angle of straight forward or back counts as dead straight (the wedges "
-             "in its picture). For the game's Classic controls and Legacy sticks, where pushing the stick sideways turns "
-             "Samus: a stick "
-             "in a round gate is rarely pushed exactly straight, so she walks in curves - a GameCube controller's "
-             "stick clicks into place there. 8 to 10 degrees is about a GameCube stick's notch. Off: the stick as it is.");
-    }
+         "moves Mario or the menus' cursor. Past it the stick counts up from zero, so full tilt is still full. 5% to "
+         "start with; raise it if the dot stays lit with the stick let go, lower it if small moves are lost.");
 }
 
 static void tab_about(void) {
@@ -1455,65 +971,11 @@ static void tab_about(void) {
     }
     hint("The game's text language, as its own system setting. Applies when the game restarts: Quit -> Quit to "
          "Start Screen, then Play.");
-    ImGui::Spacing();
-    header("Mouse");
-    {
-        bool aim = g_settings.mouse_aim;
-        if (ImGui::Checkbox("Mouse aim", &aim)) { g_settings.mouse_aim = aim; settings_save(); }
-        ImGui::SameLine(0, 30 * ImGui::GetFontSize() / 34);
-        bool inv = g_settings.mouse_invert;
-        if (ImGui::Checkbox("Invert vertical", &inv)) { g_settings.mouse_invert = inv; settings_save(); }
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted("Sensitivity");
-        ImGui::SameLine();
-        ImGui::SetNextItemWidth(-1);
-        float sens = g_settings.mouse_sens;
-        if (ImGui::SliderFloat("##sens", &sens, MOUSE_SENS_MIN, MOUSE_SENS_MAX, "%.2f", ImGuiSliderFlags_Logarithmic)) {
-            g_settings.mouse_sens = sens;
-        }
-        if (ImGui::IsItemDeactivatedAfterEdit()) settings_save();
-    }
-    hint("The mouse turns Samus and aims up and down directly, as in a PC shooter (the game's Dual Stick control "
-         "scheme). It's captured while you play and let go in menus. In the Morph Ball and while locked on it works "
-         "the camera stick instead. Sensitivity 1: 0.044 degrees per mouse count.");
-    {   // (runtime/hle/game.c mouse_flick; issue #89)
-        bool fj = g_settings.mouse_flick_jump;
-        if (ImGui::Checkbox("Flick up: Spring Ball jump", &fj)) { g_settings.mouse_flick_jump = fj; settings_save(); }
-        hint("In the Morph Ball, push the mouse up quickly and Samus does a Spring Ball jump, as flicking the "
-             "controller up does in the game's motion controls (and as an emulator played it with the mouse standing "
-             "in for the motion sensor). It presses the game's Spring Ball button, X, in the Dual Stick controls (the "
-             "other control schemes have no Spring Ball button). A slow push up only moves the camera.");
-    }
+    // (Metroid Prime's Mouse aim, Flick stick, Legacy sticks, Swap map sticks, Left stick straight ahead and Wii Remote
+    // are gone: user 2026-11-27)
     ImGui::Spacing();
     header("Controller sticks");
     sticks_section();
-    {
-        bool flick = g_settings.flick_stick;
-        if (ImGui::Checkbox("Flick stick", &flick)) { g_settings.flick_stick = flick; settings_save(); }
-        hint("Push the right stick all the way out and Samus turns to face that way at once: up is ahead, right a "
-             "quarter turn right, down behind you. Keep it out and turn it round, and she turns with it. Let it back "
-             "in to stop. Look up and down with the gyro (the game's Hybrid or Pointer controls, Gameplay tab) or "
-             "the mouse; the right stick no longer does. In the Morph Ball and while locked on the stick works as "
-             "before.");
-    }
-    {   // (runtime/hle/game.c legacy_frame; issue #68)
-        bool legacy = g_settings.legacy_sticks;
-        if (ImGui::Checkbox("Legacy sticks", &legacy)) { g_settings.legacy_sticks = legacy; settings_save(); }
-        hint("The left stick walks forward and back and turns Samus; the right stick looks up and down and strafes, as "
-             "the Legacy stick layout of many shooters. For the game's Dual Stick controls (pause, Options -> "
-             "Controls -> Control Scheme); the other schemes keep the sticks as they are. In the Morph Ball, and while locked on (circling the target), the "
-             "left stick works as before. Not together with Flick stick.");
-    }
-    {   // (runtime/hle/input.c fill_state; issue #91)
-        bool ms = g_settings.swap_map_sticks;
-        if (ImGui::Checkbox("Swap map sticks", &ms)) { g_settings.swap_map_sticks = ms; settings_save(); }
-        hint("On the map screen the left stick moves the map around and the right stick turns it, as the sticks "
-             "move and look in play. The game has them the other way round, and the map's prompts still show its "
-             "own sticks.");
-    }
-    ImGui::Spacing();
-    header("Wii Remote");
-    wiimote_section();
     ImGui::Spacing();
     header("Controls");
     controls_bindings_draw(ImGui::GetFontSize() / 34);
@@ -1526,7 +988,7 @@ static void tab_about(void) {
         ImGui::Text("Switch tabs:  L / R  (Q / E)        Accept:  A  (%s)        Back:  B  (%s)", acc, back);
         ImGui::Text("In the game's menus:  %s confirms, %s goes back, Q / E switch pages, Delete is -", acc, back);
     }
-    ImGui::TextUnformatted("The mouse:  point at an item and click it (the title screen, save slots, difficulty and settings)");
+    ImGui::TextUnformatted("The mouse:  point at an item in this menu and click it");
     ImGui::TextUnformatted("Fullscreen:  F11 / Alt+Enter");
 }
 
@@ -1606,16 +1068,13 @@ static void tabs_body(float scale, bool in_game, void (*prelaunch)(float)) {
     Tab tabs[11];
     int ntabs = 0;
     if (prelaunch) tabs[ntabs++] = {"Prelaunch", -1, true};
-    // (ids 2-4 were LAS Recomp's Save Editor, Randomizer and Warp, 5 and 6 its Cheats and Gameplay - now Metroid
-    // Prime's; ids stay: test hooks)
-    // (Cosmetics, id 7: LAS Recomp's tunic / heart colors - nothing to recolor in Metroid Prime, so not shown)
-    // (Mods, id 2: emulator mods and texture mods)
-    static const char *names[] = {"Video", "Audio", "Mods", "", "", "Cheats", "Gameplay", "", "Controls", "Quit"};
-    static const int order[] = {6, 0, 1, 8, 2, 5, 9};  // Gameplay, Video, Audio, Controls, Mods, Cheats, Quit
-    // (Quit: in game only - the start screen has its own QUIT; Mods and Cheats: in game only too, user 2026-11-22:
-    // "remove the cheats from the launcher. remove the mods from the launcher")
+    // (ids stay: test hooks. 2 was Mods and 5 Cheats - Metroid Prime's, gone: user 2026-11-27; 3, 4 and 7 were LAS
+    // Recomp's)
+    static const char *names[] = {"Video", "Audio", "", "", "", "", "Gameplay", "", "Controls", "Quit"};
+    static const int order[] = {6, 0, 1, 8, 9};  // Gameplay, Video, Audio, Controls, Quit
+    // (Quit: in game only - the start screen has its own QUIT)
     for (int i : order)
-        if (in_game || (i != 9 && i != 2 && i != 5)) tabs[ntabs++] = {names[i], i, true};
+        if (in_game || i != 9) tabs[ntabs++] = {names[i], i, true};
     int cur = 0;  // g_tab / g_tab_request hold ids
     for (int i = 0; i < ntabs; i++) if (tabs[i].id == g_tab) cur = i;
     if (!tabs[cur].on) cur = 0;
@@ -1715,8 +1174,6 @@ static void tabs_body(float scale, bool in_game, void (*prelaunch)(float)) {
                 case -1: prelaunch(scale); break;
                 case 0: tab_display(); break;
                 case 1: tab_audio(); break;
-                case 2: tab_mods(); break;
-                case 5: tab_cheats(); break;
                 case 6: tab_gameplay(); break;
                 case 8: tab_about(); break;
                 case 9: tab_quit(scale, in_game); break;

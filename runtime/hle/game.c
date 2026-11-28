@@ -217,15 +217,23 @@ int rt_fov(void) {  // (LARECOMP_FOV: test override)
 
 // The game is in play: the player updated just now (rt_player_frame). Not in its pause menu, map, title screen or
 // loading (runtime/hle/input.c: keys mean menu keys then, and the mouse is let go).
+// Super Mario Bros. 35: a course read its controls just now (runtime/hle/playpad.c) - in a battle or Course Practice.
+static uint64_t seen_frame(void) {
+    extern uint64_t playpad_frame_seen(void);
+    uint64_t p = playpad_frame_seen();
+    return p > g_player_seen ? p : g_player_seen;
+}
 bool game_in_play(void) {
     extern uint64_t vk_frame_counter(void);
-    return g_player_seen && vk_frame_counter() <= g_player_seen + 2;
+    uint64_t seen = seen_frame();
+    return seen && vk_frame_counter() <= seen + 2;
 }
 // The player updated within the last `frames` frames (runtime/kernel.c's short-stall report: stalls in play, not
 // the loads between rooms or the boot)
 bool game_played_recently(uint64_t frames) {
     extern uint64_t vk_frame_counter(void);
-    return g_player_seen && vk_frame_counter() <= g_player_seen + frames;
+    uint64_t seen = seen_frame();
+    return seen && vk_frame_counter() <= seen + frames;
 }
 
 #define GUEST_PTR_OK(p) ((p) >= GUEST_LO && (p) < GUEST_HI && !((p) & 7))
@@ -803,6 +811,7 @@ CROSSHAIRS(CROSSHAIR_FN)
 
 void game_hooks_init(void) {  // (each boot, after dispatch_init)
     { extern void bots_hooks_init(void); bots_hooks_init(); }  // (runtime/net/bots.c: the bots' messages)
+    { extern void playpad_hooks_init(void); playpad_hooks_init(); }  // (runtime/hle/playpad.c: a course's controls)
     // Metroid Prime Remastered's hooks, found by its symbols: Super Mario Bros. 35's main has none (stripped), and
     // guest_sym is fatal for a missing one. Mario 35's own hooks will be by address (tools/patches.py, hle_override).
     if (!loader_find_symbol("_ZN13CGameIOWinMP110FrameBeginER18CArchitectureQueue")) return;

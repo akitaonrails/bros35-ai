@@ -484,6 +484,26 @@ static void measure(Icon *ic, bool *letter, float inner_d) {
     free(raw), free(d), free(ls);
 }
 
+// A round button's own middle: its opaque pixels' box. (Super Mario Bros. 35's letters sit a little off their buttons'
+// middles - footer_button_b's "B" by 2 of its 64 pixels across and 1 down - and centred on the letter, PlayStation's
+// circle showed it: a ring visibly off its button.) False if there's none, or it's far from the letter.
+static bool button_centre(const Icon *ic, float *cx, float *cy) {
+    int x0 = ic->w, y0 = ic->h, x1 = -1, y1 = -1;
+    for (int y = 0; y < ic->h; y++)
+        for (int x = 0; x < ic->w; x++)
+            if (ic->px[y * ic->w + x].c[3] >= 128) {
+                if (x < x0) x0 = x;
+                if (x > x1) x1 = x;
+                if (y < y0) y0 = y;
+                if (y > y1) y1 = y;
+            }
+    if (x1 < 0) return false;
+    float bx = (x0 + x1 + 1) / 2.0f, by = (y0 + y1 + 1) / 2.0f, side = (float)(ic->w < ic->h ? ic->w : ic->h);
+    if (fabsf(bx - ic->lcx) > 0.15f * side || fabsf(by - ic->lcy) > 0.15f * side) return false;
+    *cx = bx, *cy = by;
+    return true;
+}
+
 // the symbol's pixels filled in from around them (the inside's gradient carried across: Laplace, by relaxation)
 static void erase(Icon *ic, const bool *letter) {
     int n = ic->w * ic->h;
@@ -785,6 +805,7 @@ bool glyph_art_render_rect(uint8_t *data, int w, int h, int codec, bool bottom_f
     bool found = ic->lh >= 0.2f * (w < h ? w : h);
     if (!found && shape != GA_DOTS && shape != GA_STICK) found = find_holes(ic, letter);  // (a cut-out symbol)
     if (found && shape != GA_DOTS && shape != GA_STICK) ks = ic->lh / 15.0f, cx = ic->lcx, cy = ic->lcy;
+    if (found && shape == GA_CIRCLE && !ic->cutout) button_centre(ic, &cx, &cy);  // (a round button: in its middle)
     // (the d-pad with no dot lit: nothing bright inside its rim - the symbol took the dark between the dots, and the
     // cross drawn for a controller was lost in its fill. The rim's color, as a lit dot's)
     if (shape == GA_DOTS && lum(ic->glyph) < lum(ic->ring)) memcpy(ic->glyph, ic->ring, sizeof ic->glyph);

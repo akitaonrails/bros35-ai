@@ -1,257 +1,168 @@
-# PrimeRecomp
+# bros35
 
-[![release](https://img.shields.io/github/v/release/gminustwo/primerecomp?filter=v%2A&sort=semver&display_name=tag&label=release&color=orange)](https://github.com/gminustwo/primerecomp/releases/latest)
-[![downloads](https://img.shields.io/github/downloads/gminustwo/primerecomp/total?label=downloads&color=brightgreen)](https://github.com/gminustwo/primerecomp/releases)
-[![Discord](https://img.shields.io/discord/1563998517536760009?label=Discord&logo=discord&logoColor=white&color=5865F2)](https://discord.gg/CdwFjGCEGf)
+[![release](https://img.shields.io/github/v/release/gminustwo/bros35?filter=v%2A&sort=semver&display_name=tag&label=release&color=orange&include_prereleases)](https://github.com/gminustwo/bros35/releases/latest)
+[![downloads](https://img.shields.io/github/downloads/gminustwo/bros35/total?label=downloads&color=brightgreen)](https://github.com/gminustwo/bros35/releases)
+[![Patreon](https://img.shields.io/badge/Patreon-support-F96854?logo=patreon&logoColor=white)](https://www.patreon.com/rengar1)
+[![Ko-fi](https://img.shields.io/badge/Ko--fi-support-FF5E5B?logo=kofi&logoColor=white)](https://ko-fi.com/rengar12707)
+[![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-support-FFDD00?logo=buymeacoffee&logoColor=black)](https://buymeacoffee.com/rengar)
 
-**PrimeRecomp** runs *Metroid Prime Remastered* (Nintendo Switch, 2023) natively on Windows, macOS (Apple Silicon) and
-Linux, including the Steam Deck. The game's code is statically recompiled.
+**bros35** runs *Super Mario Bros. 35* (Nintendo Switch, 2020) natively on Windows and Linux, including the Steam
+Deck, with an experimental Android build. The game's code is statically recompiled from your own copy of the game.
 
-Chat and news: the project's Discord server, https://discord.gg/CdwFjGCEGf (bug reports and feature requests go on
-[Issues](https://github.com/gminustwo/primerecomp/issues), below).
+Nintendo shut the game's servers down on March 31, 2021. bros35 brings **35-Player Battle** back: against real players
+on a bros35 server, against 34 bots on your own computer, or both, and **Course Practice** works offline with every
+course open.
 
-> [!NOTE]
-> **No game files are included.** You need your own copy of Metroid Prime Remastered for Nintendo Switch,
-> version 1.0.0 (no updates), dumped from your own console. Nothing from the game is in this repository or in the
-> release downloads; the game is recompiled on your PC from your files the first time you set it up.
+> **No game files are included.** You need your own copy of Super Mario Bros. 35 for Nintendo Switch, version 1.0.2.
 
-### Bug reporting; Feature requests
+## Reporting a problem
 
-Please report bugs and request features on the [Issues tabs](https://github.com/gminustwo/primerecomp/issues). For a bug, these help the most:
+Please report bugs and request features on the [Issues tab](https://github.com/gminustwo/bros35/issues) - not on
+Discord or anywhere else. For a bug, include:
 
-- **Screenshots, a GIF or a short video** of the problem
-- **The details:** what happened, what you were doing and where in the game, and your system (Windows, macOS, Linux or
-  Steam Deck; CPU and GPU, or your Mac's model)
-- **A copy of your save file:** zip up the `save` folder (Windows: in the PrimeRecomp folder; macOS:
-  `~/Library/Application Support/io.github.primerecomp/save`; Linux and Steam Deck: `~/.local/share/primerecomp/save`)
-- `primerecomp.log`, if you can, from the folder that holds `save`. It always holds the latest run, and
-  `primerecomp.previous.log` the run before. It notes your settings and what you change, each room you enter and
-  your items there, so it says where you were when something went wrong (nothing leaves your PC unless you send it).
-
-For a graphics problem, you can also press **F9** at the spot: it saves a capture of that frame in
-`build/f9_<frame>/` in that same folder (zip it up). **F8** notes your position in `positions.txt`.
-
-![The PrimeRecomp start screen](docs/start_screen.jpg)
-
-![Samus at the Landing Site on Tallon IV](docs/landing_site.jpg)
+- **The log from the play session where the problem happened:** `bros35.log`. Each start writes a new one and moves
+  the one before to `bros35.previous.log`, so attach `bros35.log` before you start bros35 again - or
+  `bros35.previous.log` if you've started it once since. Where it is:
+  - Windows: in the bros35 folder, next to `bros35.exe`
+  - Linux and Steam Deck: `~/.local/share/bros35`
+  - Android: `Android/data/io.github.bros35/files` on the phone's storage
+- The version (bottom of the start screen, such as `v1.0.0`).
+- What happened, and where: a battle (on a server or against bots), Course Practice (which course), a menu.
+- How to make it happen again, if you know.
+- Your setup: the controller (and whether you started bros35 from Steam), the display and its aspect ratio, your CPU
+  and GPU.
+- Screenshots or a video, if you have them.
 
 ## Features
 
-- Mouse aim that turns and aims directly, as in a PC shooter; full keyboard, mouse and controller rebinding
-- Any resolution up to 8K, AMD FSR 1 upscaling, SMAA anti-aliasing, anisotropic texture filtering; on Windows also
-  AMD FSR 3 (any graphics card) and AMD FSR 4 (AMD Radeon RX 6000 and newer), which build each frame from several
-  rendered ones (F1 menu, Video tab: Upscaler)
-- HDR on HDR displays (scRGB or HDR10): the sun on the snow, lights, beam shots and explosions go past the
-  brightness of white, up to your display's peak, while the rest of the picture looks as it always has (F1 menu,
-  Video tab: HDR, peak brightness, paper white, HUD brightness); Wide color takes the world's colors out past what an
-  SDR screen can show, up to BT.2020 (off by default: the game's own colors)
-- Ultrawide and any aspect ratio, the HUD out at the screen's sides (or a 21:9 frame's, or the 16:9 middle);
-  adjustable field of view, and the arm cannon's apart from it (it keeps its size at a wide view)
-- 30, 60, 90 or 120 frames per second, at full game speed even when the frame rate drops; V-Sync on or off
-- Steam Deck presets
-- 5.1 and 7.1 surround sound: the game's own 5.1 mix, as a Switch plays it to a surround TV, on as many speakers as
-  your output has (F1 menu, Audio tab: Speakers; Auto follows your sound settings, stereo on headphones)
-- Gyro aiming through the game's own motion controls (Pointer or Hybrid), with any controller that has a gyro:
-  DualSense, DualShock 4, Switch Pro Controller, Joy-Con, Steam Controller, the Steam Deck's own - also played through
-  Steam Input, whose stand-in controller has none: the real controller's gyro is read directly, and Steam keeps the
-  buttons and sticks
-- Wii Remote + Nunchuk: point at the screen to aim, with the buttons laid out like Metroid Prime: Trilogy (a Mayflash
-  DolphinBar or the PC's Bluetooth; F1 menu, Controls tab: Wii Remote)
-- GameCube controllers (through an adapter, or Switch 2's GameCube controller) play as Metroid Prime did on the
-  GameCube: the stick walks and turns, R looks around, L locks on, the C-stick picks beams, the d-pad visors, Z the
-  map - the game's Classic controls with the GameCube's buttons and button icons (F1 menu, Controls tab: GameCube
-  layout; on by itself for a controller SDL knows as a GameCube controller, or set it On; Start + Z opens the menu)
-- Rumble with a strength setting, and HD rumble: the game's own two-tone vibration, as a Switch plays it, on a
-  Switch Pro Controller or a single Joy-Con, and on a DualSense's haptics over USB (F1 menu, Audio tab)
-- Stick dead zones, with a picture of where each stick rests, flick stick (push the right stick out to face that
-  way, turn it round to turn with it), Legacy sticks (the left stick turns, the right one strafes) and Swap map sticks
-  (the left stick moves the map, the right one turns it) (F1 menu, Controls tab)
-- The game's button prompts drawn for your controller - Xbox, PlayStation, Switch, GameCube, keyboard and mouse or Wii Remote,
-  following your bindings - in the game's own style (F1 menu, Controls tab: Button icons; Auto follows what you used
-  last)
-- Any cutscene skippable
-- Discord status: your Discord profile shows the world Samus is in, your item percentage and how long you've played,
-  when the Discord app is running on the same computer (F1 menu, Gameplay tab: Discord status; on by default)
-- Suit colors (F1 menu, Gameplay tab): Samus' suit - all four of them - in your own colors for the helmet, the
-  armor and the rest; recolored from your own game files as the suit loads, seen on the pause screen's Samus and in
-  cutscenes
-- Cheats (F1 menu, Cheats tab): infinite energy, missiles and power bombs, a hint timer that cuts the game's
-  15-40 minute wait for a hint down to as little as a second, and L3 (keyboard: H) to show the next hint at once;
-  Samus' upgrades set as you like - missiles, power bombs, energy tanks, suit, beams, visors, morph ball upgrades,
-  artifacts - or all unlocked at once; Hard difficulty on the new-game Difficulty screen without finishing the game
-  first
-- Shader pre-load (F1 menu, Video tab; on by default): the game's shaders built on the start screen - everything
-  you've seen, and the shaders of the rest of the game that come with PrimeRecomp as a list (hashes and render
-  settings only: their code is read from your own game files) - so nothing pops in or hitches the first time it's
-  drawn, on a first visit too. The first start takes longer (B / Esc plays at once; the rest loads while you play)
-- Emulator mods (F1 menu, Mods tab): mods made for Ryujinx / yuzu or a modded Switch - game file (RomFS) mods - in
-  the `mods` folder, a folder each, unpacked as they come (`romfs` right inside, or an SD card's
-  `atmosphere/contents/010012101468C000/romfs`); switched on and off and put in order in the Mods tab (the higher
-  mod's file is used when two have the same one). Atmosphere cheat files in a mod's `cheats` folder
-  (`67C9CA1428222752.txt`) are switched one by one in the Cheats tab; cheats that change memory work, those that
-  change the game's code (compiled ahead of time here) can't, and code patches (`.ips`, `.pchtxt`) aren't used
-- Texture mods (F1 menu, Mods tab): image files in the `mods` folder drawn in place of the game's textures -
-  PNG of any size, or DDS (BC1-BC7) for big packs. Turn on Dump textures to get the game's textures, named the way
-  `mods` wants them (`dump\textures\tex_<size>_<name>.png`): edit one and put it in `mods`. Made for Remastered's own
-  textures: GameCube / Wii (Dolphin) packs don't fit its models
+**Playing**
 
-## Future work
+- **35-Player Battle online** on a bros35 server: the players waiting there are matched together. A public server is
+  set by default; anyone can run their own ([docs/server.md](docs/server.md)) and enter its address in Settings >
+  Gameplay.
+- **Bot matches** (Settings > Gameplay > Online), each battle's choice of opponents:
+  - **Auto:** joins the players waiting on the server; when nobody is, a battle against 34 bots on your computer
+    starts at once.
+  - **Always:** every battle against 34 bots on your computer - no internet needed.
+  - **Never:** every battle on the server; after your wait (**Wait for players**), the server's bots fill the places
+    nobody took.
+  - **Players only:** real players only, as on Nintendo's servers - no bots. After your wait the battle starts with
+    everyone in the lobby; alone, you wait until someone joins.
+- **The bots** play the game's rules: they target players and each other, send the enemies they defeat, and drop out
+  over the match - sooner the ones your enemies reach, which counts as your KO. Some replay runs you recorded earlier,
+  so their tiles move.
+- **Spectating** after a knockout, as in the original.
+- **Course Practice** offline, with every course open.
 
-- Adding VR support
+**Controls**
+
+- Any controller SDL knows: Xbox, PlayStation, Switch, the Steam Controller and most others, plus keyboard. The
+  game's own button prompts are redrawn with your controller's buttons (or keys).
+- **Menus** go by the button labels: A / Cross confirms and B / Circle goes back on any controller (Settings >
+  Controls > Face buttons changes that).
+- **In a course** the face buttons are laid out as on a Switch controller - the bottom one jumps, the left one runs.
+  Settings > Controls has a diamond of the four buttons: set each to Jump, Run, Item roulette or Nothing.
+- Every button and key can be rebound.
+- **Keyboard:** WASD or the arrows move, Left Shift jumps, Left Ctrl runs, X uses the item roulette, Tab and Esc are
+  the game's + and -.
+- bros35's own menu: **F1**, or on a controller both sticks pressed in, Back + Start, or the Home / Guide button.
+
+**Video**
+
+- Internal resolution up to 4K, SMAA anti-aliasing, AMD FSR upscaling, V-Sync and HDR.
+- **Ultrawide** (21:9, 32:9): the game's screen stays in its 16:9 shape in the middle, its background filling the
+  sides.
+
+**And**
+
+- **Discord status:** your Discord profile shows that you're playing, and what - a battle (players left, your KOs) or
+  Course Practice (the course). Settings > Gameplay turns it off.
+- **Game files** from your own dump: the extracted `exefs` and `romfs` folders, or a **.nup** package
+  ([the NUP format](https://github.com/a55uka/nup)).
+- **Updates** from the start screen (Windows and the AppImage install them in place).
+- **Portable** on Windows: everything bros35 writes stays in its folder.
 
 ## Requirements
 
-- **Windows:** Windows 10 or 11, 64-bit
-- **Linux:** a 64-bit x86 distribution with glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36, Arch, SteamOS
-  on the Steam Deck, ...)
-- **macOS:** a Mac with Apple Silicon (M1 or newer) and macOS 15 or newer
-- Your own Metroid Prime Remastered v1.0.0 game files, **extracted**: a folder holding `exefs` and `romfs` (extract
-  both from your own dump with your usual Switch tools). PrimeRecomp never asks for
-  keys.
-
-### Hardware
-
-|  | Minimum | Recommended |
-| --- | --- | --- |
-| **CPU** (Windows, Linux) | 64-bit x86 with SSE4.2 (2008 or newer), 4 cores / 8 threads | AVX2 (Intel Haswell / 2013, AMD Zen or newer): the game code is built for it and runs faster (without it, for older CPUs) |
-| **GPU** (Windows, Linux) | A Vulkan 1.3 driver (any current NVIDIA, AMD or Intel driver; on Linux, Mesa's RADV / ANV or NVIDIA's), 2 GB of video memory. Integrated graphics work | 4 GB of video memory or more, for 1440p, 4K and texture packs |
-| **RAM** | 8 GB | 16 GB |
-| **Mac** | Apple Silicon, 8 GB of memory | 16 GB of memory |
-| **Disk** | About 8 GB once set up (the game files and the recompiled game), plus about 2 GB while the setup builds the game's code | |
-
-What these are based on: in the first area, at 1440p and at 4K, the game uses 3.5-3.7 GB in all: about 1.7 GB of
-game memory, 1.2-1.4 GB of textures and render targets on the GPU (video memory on a graphics card, shared memory on
-integrated graphics and Macs) and about 0.6 GB for the rest. Later areas and texture packs use more. Players run it
-on a Steam Deck (30 fps at 1280 x 720, 60 fps at 960 x 540 with AMD FSR 1), an AMD Ryzen 5 3400G with its integrated
-graphics and 16 GB (60 fps with FSR 1), GeForce GTX 1080 Ti, RTX 4060 Ti and RTX 5070, Radeon RX 6700 XT, and an
-8 GB MacBook Neo. On an 8 GB Mac macOS gives the GPU about 5.4 GB: if the game stops with "Insufficient Memory" or
-"device lost", set Resolution to 75% and please report it with the log.
+- **Windows:** Windows 10 or 11, 64-bit.
+- **Linux:** a 64-bit x86 distribution with glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36, Arch, SteamOS on
+  the Steam Deck, ...).
+- **Android (experimental):** a 64-bit ARM phone with Vulkan 1.3 (Android 13 or newer) - see [Android](#android).
+- A CPU with SSE4.2 (AVX2 runs the game code faster) and a GPU with a Vulkan 1.3 driver.
+- About 1 GB of disk space once set up, plus about 2 GB while the setup builds the game code.
+- Your own Super Mario Bros. 35 v1.0.2 game files: the `exefs` and `romfs` folders of the game with its 1.0.2 update,
+  extracted from your own dump with your usual Switch tools, or a `.nup` package of it. bros35 never asks for keys.
 
 ## Getting started
 
 ### Windows
 
-1. Download `PrimeRecomp-v0.1.2-windows.zip` from [Releases](https://github.com/gminustwo/primerecomp/releases) and
-   extract it somewhere you can write to (e.g. Documents or a games folder - not Program Files).
-2. Run `primerecomp.exe`. The start screen asks for your game files: choose the folder that holds `exefs` and
-   `romfs`, then **Set up**. It copies what it needs and recompiles the game on your PC. This happens once and takes
-   several minutes.
+1. Download `bros35-v1.0.0-windows.zip` from [Releases](https://github.com/gminustwo/bros35/releases) and extract it
+   somewhere you can write to (Documents or a games folder - not Program Files).
+2. Run `bros35.exe`. On the start screen, choose your **game files folder** (the one holding `exefs` and `romfs`) or
+   your **.nup package**, then **Set up**. It copies what it needs and recompiles the game on your PC: once, and it
+   takes several minutes.
 3. Press **Play**.
-
-Everything PrimeRecomp writes - game files, saves, settings (`primerecomp.ini`), logs - stays in its own folder, apart
-from a short note of where that folder is (`%LOCALAPPDATA%\PrimeRecomp\copies.txt`) so that newer versions find it
-([Updating](#updating)).
-
-### macOS (Apple Silicon)
-
-1. Download `PrimeRecomp-v0.1.2-macOS.dmg` from [Releases](https://github.com/gminustwo/primerecomp/releases), open
-   it and drag **PrimeRecomp** onto **Applications**.
-2. PrimeRecomp isn't notarized by Apple, so macOS won't open it as downloaded. Open Terminal once and run:
-
-   ```
-   xattr -dr com.apple.quarantine /Applications/PrimeRecomp.app
-   ```
-
-   This clears the "downloaded from the internet" mark from the app and from the tools inside it that recompile
-   the game: without this, macOS stops them. Do it again after each update.
-3. Open PrimeRecomp. The start screen works as on Windows: choose the folder that holds `exefs` and `romfs`,
-   **Set up**, then **Play**.
-
-Everything it writes goes to `~/Library/Application Support/io.github.primerecomp`. The first time each effect
-appears, MoltenVK compiles its shader for Metal, which can show as a brief hitch. More in
-[docs/macos.md](docs/macos.md).
 
 ### Linux
 
-1. Download `PrimeRecomp-v0.1.2-linux-x86_64.AppImage` from
-   [Releases](https://github.com/gminustwo/primerecomp/releases) and make it executable (`chmod +x`, or in your file
-   manager: Properties -> Permissions -> executable).
-2. Run it. The start screen works as on Windows: choose the folder that holds `exefs` and `romfs`, **Set up**,
-   then **Play**.
+1. Download `bros35-v1.0.0-linux-x86_64.AppImage` from [Releases](https://github.com/gminustwo/bros35/releases) and
+   make it executable (`chmod +x`, or in your file manager: Properties -> Permissions -> executable).
+2. Run it, choose your game files and **Set up**, then **Play**.
 
-Everything it writes goes to `~/.local/share/primerecomp`. If the AppImage won't start with a FUSE error, install
-your distribution's `fuse3` package. More in [docs/linux.md](docs/linux.md).
+Everything it writes goes to `~/.local/share/bros35`. If the AppImage won't start with a FUSE error, install your
+distribution's `fuse3` package.
 
 ### Steam Deck
 
-1. In Desktop Mode, put the AppImage in your home folder (e.g. `~/Games/PrimeRecomp/`), right-click it ->
-   Properties -> Permissions -> "Is executable", and copy your game files (the folder with `exefs` and `romfs`) onto
-   the Deck or its SD card.
-2. Run the AppImage, choose the game folder and **Set up** (once; it takes a while on the Deck).
-   Do this in Desktop Mode: the file picker is a desktop file dialog.
+1. In Desktop Mode, put the AppImage in your home folder (for example `~/Games/bros35/`), right-click it -> Properties
+   -> Permissions -> "Is executable", and copy your game files onto the Deck or its SD card.
+2. Run the AppImage, choose your game files and **Set up** (once; it takes a while on the Deck). Do this in Desktop
+   Mode: the file picker is a desktop dialog.
 3. Add it to Steam: Games -> Add a Non-Steam Game to My Library -> Browse (set the file type to "All Files") -> the
    AppImage. It then starts from Game Mode.
-4. The first start on a Deck picks PrimeRecomp's **steady 30 fps** preset (1280 x 720, full game speed). PrimeRecomp's
-   menu (press both sticks in) has it on the Video tab and a **60 fps** preset (960 x 540 scaled up with AMD FSR 1)
-   under "Steam Deck" (pick one there after updating from v0.0.2); turn on **Show FPS** to see which one holds where
-   you play.
 
-The setup puts about 8 GB in `~/.local/share/primerecomp`; [docs/linux.md](docs/linux.md#steam-deck) shows how to
-keep it on the SD card instead.
+### Android
 
-### Updating
+The Android build is experimental and hasn't been tried on a phone yet. A phone can't run the setup (it builds the
+game code with a compiler), so the game code is built on a computer and copied over with the game files:
+[docs/android.md](docs/android.md) has the steps. Controls need a controller.
 
-From v0.0.8 on, the start screen checks for a new version and offers it: **UPDATE TO ...** under PLAY. On Windows
-and with the AppImage (Linux, Steam Deck), **Update now** downloads and installs it in place - your shortcuts
-(Steam, Playnite) keep working - and PrimeRecomp restarts by itself; on macOS it opens the download page. The check
-only asks GitHub for the latest release; turn it off in Settings > Prelaunch (Check for updates).
+### Starting without the start screen
 
-### Saves from an emulator or a Switch
+`--play` goes straight into the game (for Steam's launch options, Playnite and other launchers). Until the game files
+are set up, the start screen opens as usual.
 
-On the start screen, **Settings > Prelaunch > Import a save** lists the Metroid Prime Remastered saves that Ryujinx,
-yuzu, suyu, Sudachi, Citron, Eden and torzu keep on this computer, latest first and with the emulator's profile name.
-Choose one to play on from it. For a save backed up from a Switch (JKSV, Checkpoint) or a portable emulator, use
-**Choose a folder...** and pick its folder. The save you had is kept: it's moved aside, and the same list shows it as
-"Your save before an import" so you can go back to it.
+## Running a server
 
-### RecompLauncher
-
-Release builds include a setup/settings/save profile for RecompLauncher: [`recomplauncher.json`](recomplauncher.json), a
-plain file at the root of this repository. See [RecompLauncher integration](docs/recomplauncher.md) for the required launcher features, game inputs
-and headless setup options. Linux keeps its standalone AppImage.
-
-### Starting from a launcher (Playnite, Steam, ...)
-
-Two arguments start PrimeRecomp without its start screen, for a game launcher's shortcut (Playnite: the game's
-Actions; Steam: Properties -> Launch Options; the AppImage takes them too):
-
-- `--play` goes straight into the game. With **Pre-load shaders** on (Video tab), the shaders load beside the game
-  instead of before it.
-- `--preload-shaders` builds the game's shaders first, with a progress bar (B / Esc: play at once), then starts the
-  game - whether Pre-load shaders is on or not. Use it instead of `--play` for a first visit anywhere without
-  hitches.
-
-Until the game files are set up, both open the start screen as usual.
-
-**PrimeRecomp's own menu** (graphics, controls, audio, quitting): **F1**, or on a controller both sticks pressed in
-(or Back + Start; Start + Z on a GameCube controller). Fullscreen: F11 or Alt+Enter.
+`bros35-server` is the server 35-Player Battle plays on: plain C with no libraries besides the system's, as a program,
+a Linux service or a Docker container. [docs/server.md](docs/server.md) explains it and its options;
+[server/cloud/DEPLOY.md](server/cloud/DEPLOY.md) puts it on a small cloud machine.
 
 ## Credits
 
-### LAS Recomp
-
-PrimeRecomp is a fork of [LAS Recomp](https://github.com/peiikai/LASRecomp) (MIT), starting from upstream commit
-`b846e72`, and keeps its full history.
+bros35 is built on [PrimeRecomp](https://github.com/gminustwo/primerecomp), the Metroid Prime Remastered recompilation,
+itself a fork of [LAS Recomp](https://github.com/peiikai/LASRecomp) (MIT).
 
 ## Legal
 
-PrimeRecomp is a fan project. It is not affiliated with, endorsed by or sponsored by Nintendo or Retro Studios.
-*Metroid* and *Metroid Prime* are trademarks of Nintendo. No game files, game code, assets or fonts are included -
-not in this repository and not in release builds. You must provide your own legally obtained copy of the game.
+bros35 is a fan project. It is not affiliated with, endorsed by or sponsored by Nintendo or Arika. *Super Mario Bros.*
+and *Super Mario Bros. 35* are trademarks of Nintendo. No game files, game code, assets or fonts of the game are
+included - not in this repository and not in release builds. You must provide your own legally obtained copy of the
+game. Online play is only on bros35 servers.
 
 ## License
 
-PrimeRecomp's code - LAS Recomp's code and the changes made for Metroid Prime Remastered - is open source under the
-[MIT License](LICENSE) (copyright Peiikai, and the PrimeRecomp contributors for their changes). Third-party
-components keep their own licenses: Dear ImGui (MIT), Vulkan Memory Allocator (MIT), SMAA (MIT), AMD FSR 1 (MIT),
-AMD's FSR API headers (MIT), AMD's FSR 3 / 4 runtime in the Windows release (AMD's license, binary form only:
-`AMD-FSR-LICENSE.md` next to the executable),
-bcdec (MIT), miniz (MIT), code ported from Ryujinx (MIT), the Press Start 2P and Rubik fonts (SIL OFL 1.1), SDL 3 (zlib), FFmpeg (LGPL 2.1+, linked
-dynamically), shaderc (Apache 2.0), the Zig compiler (MIT; its LLVM / Clang / LLD: Apache 2.0 with LLVM exceptions;
-its C library headers keep their own licenses) and the game code generator helper's bundled libraries listed above
-(Unicorn is under the GPL: the helper is a separate program the setup runs, and its sources are this repository plus
-Unicorn's published sources). The license covers PrimeRecomp's code only - it grants nothing for Nintendo's game,
-which you must supply yourself.
+bros35's code is open source under the [MIT License](LICENSE) (copyright Peiikai, and the PrimeRecomp and bros35
+contributors for their changes). Third-party components keep their own licenses: Dear ImGui (MIT), Vulkan Memory
+Allocator (MIT), SMAA (MIT), AMD FSR 1 (MIT), AMD's FSR API headers (MIT), AMD's FSR 3 / 4 runtime in the Windows
+release (AMD's license, binary form only: `AMD-FSR-LICENSE.md` next to the executable), bcdec (MIT), miniz (MIT), code
+ported from Ryujinx (MIT), the Press Start 2P and Rubik fonts (SIL OFL 1.1), SDL 3 (zlib), FFmpeg (LGPL 2.1+, linked
+dynamically), shaderc (Apache 2.0), OpenSSL (Apache 2.0), zstd (BSD), the Zig compiler (MIT; its LLVM / Clang / LLD:
+Apache 2.0 with LLVM exceptions; its C library headers keep their own licenses) and the game code generator helper's
+bundled libraries listed below (Unicorn is under the GPL: the helper is a separate program the setup runs, and its
+sources are this repository plus Unicorn's published sources). The license covers bros35's code only - it grants
+nothing for Nintendo's game, which you must supply yourself.
 
 ### Source code of bundled third-party components
 
@@ -262,6 +173,8 @@ The Windows release includes these components; their source code for the exact v
 | FFmpeg (LGPL configuration: only the codecs the game's movies use) | 9.0.2 | LGPL 2.1+ | https://ffmpeg.org/releases/ |
 | SDL 3 | 3.4.18 | zlib | https://github.com/libsdl-org/SDL/releases/tag/release-3.4.18 |
 | shaderc (GLSL to SPIR-V) | 2026.4 | Apache 2.0 | https://github.com/google/shaderc |
+| OpenSSL (online play; linked in) | 3.6.5 | Apache 2.0 | https://github.com/openssl/openssl/releases/tag/openssl-3.6.5 |
+| zstd (.nup packages; linked in) | 1.5.7 | BSD | https://github.com/facebook/zstd/releases/tag/v1.5.7 |
 | libiconv (used by SDL 3) | 1.19 | LGPL 2.1+ | https://ftp.gnu.org/pub/gnu/libiconv/libiconv-1.19.tar.gz |
 | GCC runtime: libgcc, libstdc++ | 16.2.0 | GPL 3.0 with the GCC Runtime Library Exception | https://gcc.gnu.org/ |
 | winpthreads (mingw-w64) | 14.0.0 | MIT / BSD | https://www.mingw-w64.org/ |
@@ -278,13 +191,12 @@ The Windows release includes these components; their source code for the exact v
 | AMD FSR SDK runtime: `amd_fidelityfx_loader_vk.dll`, `amd_fidelityfx_upscaler_vk.dll` (AMD's signed binaries; FSR 3 / 4) | 2.4.0 | AMD's license (binary redistribution; `AMD-FSR-LICENSE.md`) | https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/releases/tag/v2.4.0 (`tools/fetch_ffx.sh`) |
 
 The build scripts that fetch and build these (with checksums) are in this repository: `tools/build_deps_windows.sh`
-and `tools/primegen.spec`. The Windows build takes SDL 3, shaderc, libiconv and the compiler runtime from MSYS2's
-UCRT64 packages (https://packages.msys2.org, which links each package's source).
+and `tools/primegen.spec`. The Windows build takes SDL 3, shaderc, OpenSSL, zstd, libiconv and the compiler runtime
+from MSYS2's UCRT64 packages (https://packages.msys2.org, which links each package's source).
 
 The Linux AppImage bundles the same components, built from pinned sources (with checksums) in an Ubuntu 22.04
-container by `tools/linux/build_deps.sh` and `tools/linux/gen_helper.sh`, in these versions: FFmpeg 9.0.2 (the same
-LGPL configuration), SDL 3 3.4.16 (https://github.com/libsdl-org/SDL/releases/tag/release-3.4.16), shaderc 2026.3
-(https://github.com/google/shaderc/releases/tag/v2026.3), Zig 0.17.0, PyInstaller 6.22.3, CPython 3.12.15
-(https://github.com/python/cpython/releases/tag/v3.12.15), Capstone 5.0.9, Unicorn 2.1.4, python-lz4 4.4.5 and the
-Press Start 2P and Rubik fonts; the other sources are linked in the table above. The C / C++ runtime (glibc, libstdc++), the Vulkan
-loader and the GPU drivers are the system's and are not bundled.
+container by `tools/linux/build_deps.sh` and `tools/linux/gen_helper.sh` - FFmpeg 9.0.2 (the same LGPL configuration),
+SDL 3 3.4.16, shaderc 2026.3, Zig 0.17.0, PyInstaller 6.22.3, CPython 3.12.15, Capstone 5.0.9, Unicorn 2.1.4,
+python-lz4 4.4.5 and the fonts - with OpenSSL and zstd linked in from Ubuntu 22.04's packages. The C / C++ runtime
+(glibc, libstdc++), the Vulkan loader and the GPU drivers are the system's and are not bundled. The Android build
+bundles SDL 3, FFmpeg and shaderc built by `tools/android/build_deps.sh`.

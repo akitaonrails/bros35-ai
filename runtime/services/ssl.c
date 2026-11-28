@@ -1,8 +1,9 @@
 // ssl (ISslService -> ISslContext -> ISslConnection): the game's TLS connections, made with OpenSSL over the
 // game's own sockets (runtime/services/net.c). Certificates are checked here, not with the certificates the game
-// imports: a connection to one of Nintendo's online names (which go to Nextendo Network, runtime/net/nextendo.h) must
-// show a certificate from Nextendo's own authority for that name; any other must check out against this PC's
-// trusted roots. (LARECOMP_SSL_NO_VERIFY=1: no checks, for debugging.)
+// imports: a connection to any name but Nintendo's online ones must check out against this PC's trusted roots.
+// Nintendo's names - and the addresses the servers hand out - go to a bros35 server or the bot matches' own
+// (runtime/net/online.h), which serve no TLS (plain, above); one that still asks for TLS isn't checked.
+// (LARECOMP_SSL_NO_VERIFY=1: no checks, for debugging.)
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -12,9 +13,8 @@
 #include "../hle.h"
 #include "../ipc.h"
 #include "../net/localnex.h"
-#include "../net/nextendo.h"
 #include "../net/nexwire.h"
-#include "../net/tls.h"
+#include "../net/online.h"
 #include "net_fd.h"
 
 #define SSL_R(desc) (123u | (uint32_t)(desc) << 9)
@@ -61,7 +61,7 @@ typedef struct {
 typedef struct { uint32_t version; int connections; } Ctx;
 
 // ---------------------------------------------------------------- the trust settings
-static SSL_CTX *g_ctx_nextendo, *g_ctx_system, *g_ctx_none;
+static SSL_CTX *g_ctx_system, *g_ctx_none;
 static pthread_mutex_t g_ctx_lock = PTHREAD_MUTEX_INITIALIZER;
 
 static SSL_CTX *new_ctx(void) {
@@ -73,36 +73,27 @@ static SSL_CTX *new_ctx(void) {
     return c;
 }
 
-// which: 0 Nextendo's authority, 1 this PC's roots, 2 none
+// which: 1 this PC's roots, 2 none
 static SSL_CTX *ctx_for(int which) {
     pthread_mutex_lock(&g_ctx_lock);
-    SSL_CTX **slot = which == 0 ? &g_ctx_nextendo : which == 1 ? &g_ctx_system : &g_ctx_none;
+    SSL_CTX **slot = which == 1 ? &g_ctx_system : &g_ctx_none;
     if (!*slot && (*slot = new_ctx())) {
         if (which == 2) SSL_CTX_set_verify(*slot, SSL_VERIFY_NONE, NULL);
         else {
             SSL_CTX_set_verify(*slot, SSL_VERIFY_PEER, NULL);
-            if (which == 0) {
-                X509_STORE *st = SSL_CTX_get_cert_store(*slot);
-                const char *pem = nextendo_ca_pem();
-                BIO *b = pem ? BIO_new_mem_buf(pem, -1) : NULL;
-                X509 *ca = b ? PEM_read_bio_X509(b, NULL, NULL, NULL) : NULL;
-                if (ca) X509_STORE_add_cert(st, ca), X509_free(ca);
-                BIO_free(b);
-            } else {
 #ifdef _WIN32
-                if (SSL_CTX_load_verify_store(*slot, "org.openssl.winstore:") != 1)
+            if (SSL_CTX_load_verify_store(*slot, "org.openssl.winstore:") != 1)
 #endif
-                    SSL_CTX_set_default_verify_paths(*slot);
+                SSL_CTX_set_default_verify_paths(*slot);
 #ifndef _WIN32
-                // (OpenSSL is linked in statically on Linux: its own default places are the build machine's - the
-                // usual bundle files of Debian / Ubuntu, Fedora, Arch and SteamOS, openSUSE)
-                static const char *const bundles[] = {"/etc/ssl/certs/ca-certificates.crt",
-                                                      "/etc/pki/tls/certs/ca-bundle.crt", "/etc/ssl/cert.pem",
-                                                      "/etc/ssl/ca-bundle.pem"};
-                for (size_t i = 0; i < sizeof bundles / sizeof *bundles; i++)
-                    SSL_CTX_load_verify_locations(*slot, bundles[i], NULL);
+            // (OpenSSL is linked in statically on Linux: its own default places are the build machine's - the usual
+            // bundle files of Debian / Ubuntu, Fedora, Arch and SteamOS, openSUSE)
+            static const char *const bundles[] = {"/etc/ssl/certs/ca-certificates.crt",
+                                                  "/etc/pki/tls/certs/ca-bundle.crt", "/etc/ssl/cert.pem",
+                                                  "/etc/ssl/ca-bundle.pem"};
+            for (size_t i = 0; i < sizeof bundles / sizeof *bundles; i++)
+                SSL_CTX_load_verify_locations(*slot, bundles[i], NULL);
 #endif
-            }
         }
     }
     SSL_CTX *c = *slot;
@@ -211,12 +202,11 @@ static uint32_t handshake(Conn *c) {
     char name[256];
     conn_name(c, name, sizeof name);
     // No name, or an address (the online servers hand the game their next server as an IP: its secure server, its
-    // relays) - online, those are Nextendo's servers: their authority, no name check (a certificate names hosts), and
-    // no server name sent (TLS doesn't take an address as one).
+    // relays) - online, those are a bros35 server's: not checked (they serve no TLS of their own), and no server name
+    // sent (TLS doesn't take an address as one).
     struct in_addr lit;
     bool by_address = !name[0] || inet_pton(AF_INET, name, &lit) == 1;
-    int which = getenv("LARECOMP_SSL_NO_VERIFY") ? 2
-              : nextendo_is_online_name(name) || by_address ? (nextendo_ca_pem() ? 0 : 2) : 1;
+    int which = getenv("LARECOMP_SSL_NO_VERIFY") || online_is_game_name(name) || by_address ? 2 : 1;
     SSL_CTX *ctx = ctx_for(which);
     if (!ctx) return R_ABORT;
     if (!c->ssl) {
@@ -239,8 +229,7 @@ static uint32_t handshake(Conn *c) {
         c->handshaken = true;
         if (log_budget > 0 && log_budget--)
             LOG("[ssl] %s: %s, %s\n", name[0] ? name : "(no name)", SSL_get_version(c->ssl),
-                which == 0 ? "certificate from Nextendo's authority" : which == 1 ? "certificate checked" :
-                nextendo_is_online_name(name) ? "not checked (Nextendo's authority isn't known: sign in again)" : "not checked");
+                which == 1 ? "certificate checked" : "not checked");
         return 0;
     }
     long v = SSL_get_verify_result(c->ssl);
