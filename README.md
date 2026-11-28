@@ -19,6 +19,26 @@ Chat and news: the project's Discord server, https://discord.gg/RYY2vqNapH (bug 
 
 > **No game files are included.** You need your own copy of Super Mario Bros. 35 for Nintendo Switch, version 1.0.2.
 
+## How online play works
+
+Online play works out of the box: a public bros35 server is set by default. **Bot matches** (Settings > Gameplay >
+Online) decides where each 35-Player Battle is played and against whom:
+
+| Bot matches | Where the battle is | Who you play | When it starts | Internet |
+|---|---|---|---|---|
+| **Auto** (default) | On the server when someone is waiting there; otherwise on your computer | Real players, with the server's bots in the empty places - or 34 bots | When the lobby's wait runs out - or at once against bots | Only to ask the server |
+| **Always** | On your computer | 34 bots | At once | No |
+| **Never** | On the server | Real players, with the server's bots in the empty places | When the lobby's wait runs out | Yes |
+| **Players only** | On the server | Real players only - the empty places are out at "GO!", as on Nintendo's servers | When the lobby's wait runs out, with at least 2 players | Yes |
+
+- **Wait for players** sets how long you wait in a server's lobby (5 seconds to 1.5 minutes). The lobby starts when
+  the first of its players' waits runs out ([details](#features)), or at once when 34 players are in.
+- If anyone in a lobby chose **Players only**, that battle has no bots, for everyone in it.
+- Any bros35 server works: enter its address in Settings > Gameplay > Online, or **Reset server** for the public
+  one. To run your own, see [Running a server](#running-a-server). Blank: every battle is against bots on your
+  computer.
+- **Course Practice** is always offline.
+
 ## Reporting a problem
 
 Please report bugs and request features on the [Issues tab](https://github.com/gminustwo/bros35/issues) - not on
