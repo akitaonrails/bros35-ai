@@ -26,8 +26,8 @@ Online) decides where each 35-Player Battle is played and against whom:
 
 | Bot matches | Where the battle is | Who you play | When it starts | Internet |
 |---|---|---|---|---|
-| **Auto** (default) | On the server when someone is waiting there; otherwise on your computer | Real players, with the server's bots in the empty places - or 34 bots | When the lobby's wait runs out - or at once against bots | Only to ask the server |
-| **Always** | On your computer | 34 bots | At once | No |
+| **Auto** (default) | On the server when someone is waiting there; otherwise on your computer | Real players, with the server's bots in the empty places - or 34 bots | When the lobby's wait runs out - or at once against bots | To ask the server, fetch its recorded runs every few hours and send it yours |
+| **Always** | On your computer | 34 bots | At once | Only to fetch the server's recorded runs every few hours and send it yours (not needed: without a connection the bots use the runs kept before, and yours go later) |
 | **Never** | On the server | Real players, with the server's bots in the empty places | When the lobby's wait runs out | Yes |
 | **Players only** | On the server | Real players only - the empty places are out at "GO!", as on Nintendo's servers | When the lobby's wait runs out, with at least 2 players | Yes |
 
@@ -69,14 +69,13 @@ lobby; **Always** never waits - its battles against bots start at once.
 Please report bugs and request features on the [Issues tab](https://github.com/gminustwo/bros35/issues) - not on
 Discord or anywhere else - with its **Bug report** or **Feature request** form. The bug report form asks for:
 
-- **The log from the play session where the problem happened:** `bros35.log`. Each start writes a new one and moves
-  the one before to `bros35.previous.log`, so attach `bros35.log` before you start bros35 again - or
-  `bros35.previous.log` if you've started it once since (started twice since: that log is gone - make the problem
-  happen again). Where it is:
-  - Windows: in the bros35 folder, next to `bros35.exe`
-  - macOS: `~/Library/Application Support/io.github.bros35`
-  - Linux and Steam Deck: `~/.local/share/bros35`
-  - Android: `Android/data/io.github.bros35/files` on the phone's storage
+- **The log from the play session where the problem happened.** Each start of bros35 writes a new log in its `logs`
+  folder, named by the date and time it started (`bros35_2026-11-28_19-30-05.log`), and keeps the newest 10: attach
+  the one from the session with the problem. Your user folder's name is already left out of it. Where it is:
+  - Windows: the `logs` folder next to `bros35.exe`
+  - macOS: `~/Library/Application Support/io.github.bros35/logs`
+  - Linux and Steam Deck: `~/.local/share/bros35/logs`
+  - Android: `Android/data/io.github.bros35/files/logs` on the phone's storage
 - The version (bottom of the start screen, such as `v1.0.0`).
 - What happened, and where: a battle (on a server or against bots), Course Practice (which course), a menu.
 - How to make it happen again, if you know.
@@ -101,9 +100,18 @@ Discord or anywhere else - with its **Bug report** or **Feature request** form. 
     everyone in the lobby; alone, you wait until someone joins.
 - **Wait for players** (Settings > Gameplay > Online): how long you wait in a server's lobby for other players - see
   [Waiting for players](#waiting-for-players).
-- **The bots** play the game's rules: they target players and each other, send the enemies they defeat, and drop out
-  over the match - sooner the ones your enemies reach, which counts as your KO. Some replay runs you recorded earlier,
-  so their tiles move.
+- **The bots** play like real players, because they replay them: every real player's run is recorded (on the server,
+  and on your computer for your own battles), and in each battle every bot replays one of those runs, so you see the
+  bots play in their tiles. They send the enemies those players stomped, change targets the way they did, and drop out
+  over the match. The enemies you send reach their courses and can knock them out, which counts as your KO. Battles
+  on your computer also use the runs a bros35 server keeps (fetched every few hours), so the bots move from your very
+  first battle. Until any runs exist, the bots stand at the start of their courses and play by real players' habits:
+  how often they sent enemies and which.
+- **Your runs help the bots everywhere:** each run you play against bots on your computer (10 seconds or more) is sent
+  to the bros35 server set in Settings > Gameplay > Online, which keeps it for its bots and for other players' bot
+  battles. A run is only the battle's courses and your button presses and match moves (enemies sent, targets, items,
+  how you went out): no name, no account, nothing else from your computer. With the server field blank, nothing is
+  sent.
 - **Spectating** after a knockout, as in the original.
 - **Course Practice** offline, with every course open.
 

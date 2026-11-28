@@ -2,7 +2,7 @@
 
 `bros35-server` is a dedicated server for 35-Player Battle. Players' games log in to it, it matches them together,
 and their match runs through its relay. Bots fill every place nobody took, so a match always has 35 players, and
-bots replay the players' recorded runs, so their tiles move. It needs no account and no game
+every bot replays one of the players' recorded runs, so their tiles move. It needs no account and no game
 files. It's a small C program (`server/`) with no libraries besides the system's, for Windows and Linux.
 
 The game's own bot matches (Settings > Gameplay > Online > bros35 server left blank) run the same server code inside
@@ -23,13 +23,13 @@ On Google Cloud, in a Docker container: `server/cloud/DEPLOY.md`.
 | `--bind ADDRESS` | all | listen on one IPv4 address only (`127.0.0.1`: this computer only) |
 | `--lobby-wait S` | 20 | seconds a lobby waits for more players before bots fill it |
 | `--max-players N` | 34 | real players in one match (1 to 34; the 35th place is the server's own) |
-| `--ghosts DIR` | `ghosts/` next to the program | where the players' recorded runs are kept |
+| `--ghosts DIR` | `ghosts/` next to the program | where the players' recorded runs and their habits (`habits.txt`) are kept |
 | `--no-ghosts` | | no recorded runs: the bots wait at the start of their courses |
 | `--no-log-files` | | log to the console only, not `logs/` (under systemd, the journal keeps it) |
 | `--selftest` | | checks the built-in cryptography against published test vectors |
 
 Tests only: `--bots-fast` (every bot is out within half a minute), `--bots-idle` (bots only stand in),
-`--ghosts-always` (every match starts on a course with recorded runs), `--seed N` (the same dice),
+`--ghosts-always` (every match replays recorded runs - the default now, when there are any), `--seed N` (the same dice),
 `--course0 N` (the match's first course, world × 4 + stage − 5).
 
 On a Linux machine without the rest of the build:
@@ -40,7 +40,15 @@ For players outside your network, open (port-forward) **TCP 42400 and 42401** to
 `python3 server/probe.py <address> [port]` does the game's first handshake and says whether the server answered.
 
 Logs: `logs/` next to the program. Each run writes one file, the newest 10 are kept, and a new file starts past
-64 MB. Recorded runs: one file per player per match, about 2 KB a minute of play, the newest 300 kept.
+64 MB. Recorded runs: one file per player per match, about 8 KB a minute of play, the newest 300 kept. Habits: one
+line per run in `habits.txt` (about 100 bytes), the newest 2000 kept; a server with runs but no `habits.txt` yet makes
+it from its runs at the start.
+
+Besides the game's connections, the game server's port answers four plain HTTP requests, each then closed:
+`GET /status` (how many players wait for a match: Bot matches: Auto), `GET /runs` (recorded runs for games' own bot
+matches: of each course its 3 longest and its 3 newest, at most 3 MB, made again at most every 5 minutes),
+`GET /habits` (the habits lines) and `POST /runs` (a run a game recorded in a bot match on its own computer, kept
+like the runs played here). They hold only button presses and numbers: no names, no accounts, no addresses.
 
 ### On Linux as a service
 
@@ -112,17 +120,46 @@ matchmaking, then eagle (WebSocket, bit-packed packets) for the match. The serve
   0, the match's host**: it sends the bots' JoinMatch, AcceptMatch for each real player, AddPlayer for all 35 and
   StartMatch. No player's game has to host. Each player's messages go to the players it names (1025 everyone, 1024
   everyone else, or single nodes). If a player leaves mid-match, the others get a Dead on its behalf.
-- **Bots** (`server/bots.c`): over the match the bots are knocked out, sooner when a player's enemies reached them
-  (credited to that player). They target players and each other and send enemies. Once every real player is out,
-  the rest goes faster down to one bot. Bots send no input. Their other messages still apply because of the game's
-  remote-player waiting override (`runtime/net/bots.c` `rt_remote_waiting`), which skips a player whose input
-  arrived in the last 1.5 s, so real players' messages stay in step with their input.
+- **Bots** (`server/bots.c`): every bot replays a recorded run when the server has any (below). A player's enemies
+  that reach a bot can knock it out (credited to that player): they go into a replaying bot's course with its next
+  input (PopEnemy, as a player's game would put them in its own course), and they make its knockout likelier soon
+  after. Once every real player is out, the rest goes faster down to one bot. A bot without a run sends no input and
+  plays by a real player's habits (below). Its other messages still apply because of the game's remote-player
+  waiting override (`runtime/net/bots.c` `rt_remote_waiting`), which skips a player whose input arrived in the last
+  1.5 s, so real players' messages stay in step with their input.
 - **Recorded runs** (`server/ghosts.c`): the game plays another player back from that player's input and messages
   alone, frame for frame. So the server records every real player's run (the match's courses, then the player's
-  messages from "GO!"), and a match mostly starts on a course there are runs of (25% + 10% per course with runs, at
-  most 80%): its first courses are one run's, and bots replay the runs made on it (each run on up to three bots, the
-  copies starting a moment later so they part ways). A copy, or a run past its first course, can die somewhere the
-  recording didn't: only the games see that, in the bot's tile.
+  messages from "GO!"). Since 2026-11-28 **every match replays runs whenever there are any**, on every bot (before,
+  only 25% + 10% per course with runs of matches did, at most 80%, and only up to three bots per run: the other tiles
+  stood still, so players saw the bots move in one match and not in the next). The match starts on a course with
+  runs, much likelier one whose runs last (by the square of its longest run's size: a course whose runs all end
+  within seconds would empty the match as soon). Its courses are its longest run's, so that run holds all the way.
+  Up to 12 of its runs each play once as they were (the 8 longest, then others), and the other bots replay copies of
+  the ones that last (30 s or more, and 40% of the longest), likelier the longer, starting a moment later so they part
+  ways. Each copy goes out somewhere along its run (after 25 s and a third of it), so the match thins out over its
+  length; a run that ends with its bot still in has it go out a moment later rather than stand still. A copy, or a
+  run past its first course, can die somewhere the recording didn't: only the games see that, in the bot's tile. A
+  run's target changes happen where the player's did, with the same targeting mode (0 random, 1 attackers - the
+  players and bots that target it, 2 to 4 others: whom is chosen again in this match).
+- **Habits** (`server/habits.c`): every real player's run, however short, leaves a line in `habits.txt`: how long it
+  lasted, its enemies sent (by kind), its first, its target changes (by mode), the enemies it received, its items,
+  how it went out. A bot without a run plays by one real player's line, picked at random: enemies as often as that
+  player sent them, its first when that player's was, new targets as often. The enemies any bot sends are of the
+  kinds players send. With fewer than 5 runs of 20 s or more known, bros35's own guesses stand in.
+- **The game's own bot matches** also read the runs and habits a bros35 server keeps: `runtime/net/localnex.c`
+  fetches `GET /runs` and `GET /habits` from the bros35 server set (as a match against bots starts, at most every 6
+  hours, a failed try again after 30 minutes) into the game's `ghosts/server/` folder, replaced as a whole. So the
+  bots of a game that never played online move like the players there from the first match on.
+- **And they send theirs back** (`POST /runs`, `server/ghosts.c` `ghosts_upload`): each run the player makes in a bot
+  match on their computer goes to the bros35 server set as it's kept, and any not sent yet (no connection then) as the
+  next bot match starts; the game lists what it sent in `ghosts/sent.txt`. Always on, with the server field set: most
+  battles are played against bots at home, so that's where most of the players' play is. The server checks a run line
+  by line before keeping it: its course list (35 courses), then only match messages a player's game sends (RPC 31-40,
+  hex, 32 bytes at most, in time order, within 15 minutes), 10 s to 15 minutes of input, 256 KB at most. It writes
+  the file again from those lines alone, named by when it came and a hash of it (the same run sent twice is kept
+  once: "already here"), adds its habits line, and answers 200, 400 with the reason, or 429. At most 12 runs an hour
+  from one address and 240 an hour in all. A run's messages are what any player's game could send in a match
+  anyway, and the server sets each replayed message's sender, targets and killer itself.
 - **Spectating** (`runtime/net/bots.c`, `server/ghosts.c` `ghosts_watched`): after a knockout the game watches a
   player picked at random and moves on only once that player is out. With bots, most courses stand still. So the
   game prefers a course that moves, leaves one that stands still for another that moves, and moves on 1.5 s after
@@ -172,5 +209,6 @@ Verified on this PC with hidden game copies (2026-11-21), in scratch folders wit
 3. **A name for the public address** (done 2026-11-27: the server runs on Google Cloud, `server/cloud/DEPLOY.md`,
    and the game defaults to its address, `ONLINE_SERVER_DEFAULT`). A dynamic DNS name would survive the address
    changing if the machine is ever stopped and started.
-4. From the bot matches: check the course order past course 1 with a real run, and enemies a player sends into a
-   replaying bot's tile (they could really knock it out).
+4. From the bot matches: check the course order past course 1 with a real run, and whether the enemies a player sends
+   into a replaying bot's course (PopEnemy, since 2026-11-28) really knock it out in its tile - not seen yet, since a
+   scripted test player doesn't stomp.

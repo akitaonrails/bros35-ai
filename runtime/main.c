@@ -11,6 +11,7 @@
 #include "gamelib.h"
 #include "paths.h"
 #include "launcher_cli.h"
+#include "log.h"
 #include <signal.h>
 #include "settings.h"
 #include "hle.h"
@@ -257,6 +258,8 @@ int main(int argc, char **argv) {
     skip_launcher = true;  // (for now: the start screen's setup builds the game code, which a phone can't)
 #endif
     rt_paths_init();  // the data root becomes the working directory (runtime/paths.h)
+    if (!options.prepare)  // (the session log's start: runtime/log.c)
+        log_start_lines(skip_launcher ? "straight into the game (--play: no start screen)" : "at the start screen");
     if (options.prepare) {
         if (!freopen("bros35-setup.log", "w", stderr)) return 1;
         setvbuf(stderr, NULL, _IONBF, 0);

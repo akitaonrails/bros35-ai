@@ -9,7 +9,7 @@
 extern "C" {
 #endif
 
-#define SRV_VERSION "0.2.0"
+#define SRV_VERSION "0.3.0"
 
 typedef struct {
     int port;              // the game server's port (0: one the system picks; srv_start sets it)
@@ -17,8 +17,9 @@ typedef struct {
     char bind[64];         // the IPv4 address to listen on (empty: every one)
     int lobby_wait_s;      // how long a lobby waits for more players before bots fill it
     int max_players;       // real players in one match (1 .. 34; the 35th place is the server's own)
-    char ghost_dir[600];   // the players' recorded runs, which bots replay (empty: none recorded or replayed)
-    int ghost_percent;     // how often a match starts on a course there are runs of (-1: more, the more courses have)
+    char ghost_dir[600];   // the players' recorded runs, which bots replay, and what they show of the players' habits
+                           // (habits.txt) - empty: none recorded or replayed
+    int ghost_percent;     // (test) how often a match starts on a course there are runs of (-1: always, when any are)
     int enemies;           // the bots' enemies, in percent of their usual rate (0: none)
     bool bots_fast;        // (test) the bots all go out within half a minute
     bool bots_idle;        // (test) the bots only stand in: no knockouts, no enemies, no replays
@@ -29,6 +30,11 @@ typedef struct {
     uint64_t login_pid;                  // every login is this account (0: a new one each)
     void (*log_line)(const char *line);  // the log's lines go here (NULL: the console and logs/ next to the program)
     void (*on_lobby)(void);              // (a player asks for a match)
+    char shared_dir[600];                // runs and habits a bros35 server gave this game: read as ghost_dir's are,
+                                         // never written (empty: none)
+    void (*before_plan)(void);           // (a match is about to read the runs for its bots: a fetch of a server's
+                                         // runs still under way may finish first)
+    void (*on_run_kept)(const char *path);  // (the player's run was just kept: the game sends it to its bros35 server)
 } SrvConfig;
 extern SrvConfig g_cfg;  // (the defaults: the program's)
 

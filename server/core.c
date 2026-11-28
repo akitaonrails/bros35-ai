@@ -135,6 +135,8 @@ bool srv_start(void) {
     if (g_cfg.max_players < 1) g_cfg.max_players = 1;
     if (g_cfg.max_players > MAX_PLAYERS) g_cfg.max_players = MAX_PLAYERS;
     ghosts_init();
+    habits_init();
+    ghosts_habits_backfill();
     int want = g_cfg.port, want_relay = g_cfg.relay_port ? g_cfg.relay_port : g_cfg.port ? g_cfg.port + 1 : 0;
     int port = listen_on(want, false), relay = port ? listen_on(want_relay, true) : 0;
     if (!port || !relay) {
@@ -145,8 +147,8 @@ bool srv_start(void) {
     g_cfg.port = port, g_cfg.relay_port = relay;
     LOG("[server] bros35-server %s: the game server on TCP port %d, the relay on %d%s%s\n", SRV_VERSION, port, relay,
         g_cfg.bind[0] ? ", on " : "", g_cfg.bind);
-    LOG("[server] lobbies wait %d s; up to %d player(s) a match; recorded runs: %s%s%s%s\n", g_cfg.lobby_wait_s,
-        g_cfg.max_players, g_cfg.ghost_dir[0] ? "on" : "off", g_cfg.bots_fast ? "; (test) fast bots" : "",
+    LOG("[server] lobbies wait %d s; up to %d player(s) a match; recorded runs: %s (players' habits: %d runs)%s%s%s\n",
+        g_cfg.lobby_wait_s, g_cfg.max_players, g_cfg.ghost_dir[0] ? "on" : "off", habits_count(), g_cfg.bots_fast ? "; (test) fast bots" : "",
         g_cfg.bots_idle ? "; (test) idle bots" : "", g_cfg.seed ? "; (test) seeded dice" : "");
     lobby_start();
     return true;

@@ -191,8 +191,16 @@ static void on_rpc(Match *m, int hk, int rpc, const int *targets, int nt, const 
         if (++h->attacks <= 6) {
             Br r = {p, n, 0};
             br_get(&r, 7);
-            bots_attack_from(m, h->id, br_get(&r, 35));
+            uint64_t mask = br_get(&r, 35);
+            uint32_t kind = n >= 10 ? (uint32_t)br_get(&r, 32) : 0;  // (the enemy: it reaches a replaying bot's course)
+            bots_attack_from(m, h->id, mask, kind);
         }
+    }
+    if (rpc == RPC_TARGET && n >= 7) {  // (whom the player targets: a bot targeting its attackers answers it)
+        Br r = {p, n, 0};
+        br_get(&r, 7);
+        br_get(&r, 8);
+        m->target_mask[h->id] = br_get(&r, 35);
     }
     if (rpc == RPC_DEAD && n >= 2 && !h->out) {
         Br r = {p, n, 0};

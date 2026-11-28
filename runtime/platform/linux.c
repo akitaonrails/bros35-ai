@@ -25,6 +25,7 @@
 
 #include "../platform.h"
 #include "../launcher_cli.h"
+#include "../log.h"
 #include "posix.h"
 
 #ifndef MAP_FIXED_NOREPLACE
@@ -269,6 +270,7 @@ void plat_exec(char *const argv[]) {
     (void)argv;  // (an app's process is forked from the zygote: there is no command line to start again)
     return;
 #endif
+    log_before_exec(argv ? "an update was installed" : "the same program");  // (the session log goes on there)
     if (argv) { execv(argv[0], argv); return; }
     char path[4096];
     char **av = self_argv();

@@ -32,6 +32,7 @@ extern atomic_bool vk_save_soon;           // pc_saver saves at its next look (t
 void vk_shader_record_init(void);
 void vk_preload_start(void);
 void vk_preload_exit(void);
+void log_finish(const char *how);  // runtime/log.c
 void texmods_init(void);        // texmods.c: Video tab "Texture mods"
 void texmods_dump_frame(void);  // ("Dump textures": written between frames)
 
@@ -903,7 +904,7 @@ void backend_present(NvnTexture *t) {
         const char *shot_path = getenv("LARECOMP_SHOT_PATH");  // (parallel test runs: each its own, tools/shot.sh)
         vk_frame_end(shot ? (shot_path ? shot_path : "build/window.png") : requested[0] ? requested : NULL);
         vk_astc_gpu_check_run();  // (LARECOMP_ASTC_CHECK)
-        if (shot && getenv("LARECOMP_EXIT_AFTER_SHOT")) { fflush(stderr); _exit(0); }
+        if (shot && getenv("LARECOMP_EXIT_AFTER_SHOT")) { log_finish("a test's shot was taken"); fflush(stderr); _exit(0); }
     } else {
         renderer_submit();
     }
@@ -927,6 +928,8 @@ void backend_present(NvnTexture *t) {
     fnprof_frame(total_frames);
     extern void reboot_test_frame(uint64_t frame);  // runtime/main.c (LARECOMP_REBOOT_AT)
     reboot_test_frame(total_frames);
+    extern void log_frame_presented(void);  // runtime/log.c ([perf] every 30 s)
+    log_frame_presented();
     extern void vk_level_change_check(void);
     vk_level_change_check();
     static long shot_every = -1;
@@ -989,7 +992,7 @@ void backend_present(NvnTexture *t) {
                  (unsigned long long)total_frames);
         renderer_save_texture_tex(b, path);
         // a series (SCREENSHOT_FROM) runs on until LARECOMP_WINDOW_SHOT exits
-        if (getenv("LARECOMP_EXIT_AFTER_SHOT") && !shot_from) { fflush(stderr); _exit(0); }
+        if (getenv("LARECOMP_EXIT_AFTER_SHOT") && !shot_from) { log_finish("a test's shot was taken"); fflush(stderr); _exit(0); }
     }
     double now = SDL_GetTicks() / 1000.0;
     static double fps_iv = -1, prev_present, max_gap;
@@ -1027,6 +1030,7 @@ static void quick_exit_handler(void) {
         vk_preload_exit();
     }
     if (trace) LOG("[vk] exit: terminating\n");
+    log_finish("the program ended");  // (the session log's last line: this ends the process before log.c's own)
     fflush(stdout);
     fflush(stderr);
     plat_terminate();

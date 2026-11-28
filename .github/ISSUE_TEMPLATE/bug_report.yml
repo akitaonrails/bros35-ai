@@ -55,14 +55,14 @@ body:
     attributes:
       label: Session log (required)
       description: |
-        **A bug report needs the log of the play session where the problem happened.** Every start of bros35 writes a new `bros35.log` and keeps the one before as `bros35.previous.log`. If you haven't started bros35 again since the problem, attach `bros35.log`; if you started it once since, attach `bros35.previous.log` (started it twice: that log is gone - make the problem happen again, then attach `bros35.log`). Drag it into this box.
-        - **Windows**: in the bros35 folder, next to `bros35.exe`
-        - **Steam Deck / Linux**: `~/.local/share/bros35`
-        - **macOS**: `~/Library/Application Support/io.github.bros35`
-        - **Android**: `Android/data/io.github.bros35/files` (over USB from a PC)
+        **A bug report needs the log of the play session where the problem happened.** Every start of bros35 writes a new log in its `logs` folder, named by the date and time it started (such as `bros35_2026-11-28_19-30-05.log`), and keeps the newest 10 - so starting bros35 again doesn't overwrite it. Attach the one whose date and time match the session with the problem (after 10 more starts it's gone: make the problem happen again). Drag it into this box.
+        - **Windows**: the `logs` folder next to `bros35.exe`
+        - **Steam Deck / Linux**: `~/.local/share/bros35/logs`
+        - **macOS**: `~/Library/Application Support/io.github.bros35/logs`
+        - **Android**: `Android/data/io.github.bros35/files/logs` (over USB from a PC)
 
-        It lists your settings, the frame rate, and what the game was doing in a freeze or a crash. It also shows folder paths, which can include your user name: edit those out if you like.
-      placeholder: "Drop bros35.log (or bros35.previous.log) here"
+        It lists your settings, your PC, the frame rate, what the bots and the game were doing, and what happened in a freeze or a crash. Your user folder's name is already left out (written as `%USERPROFILE%` or `~`).
+      placeholder: "Drop the session's bros35_<date>_<time>.log here"
     validations:
       required: true
 
