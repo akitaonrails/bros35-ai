@@ -31,13 +31,38 @@ Online) decides where each 35-Player Battle is played and against whom:
 | **Never** | On the server | Real players, with the server's bots in the empty places | When the lobby's wait runs out | Yes |
 | **Players only** | On the server | Real players only - the empty places are out at "GO!", as on Nintendo's servers | When the lobby's wait runs out, with at least 2 players | Yes |
 
-- **Wait for players** sets how long you wait in a server's lobby (5 seconds to 1.5 minutes). The lobby starts when
-  the first of its players' waits runs out ([details](#features)), or at once when 34 players are in.
+- **Wait for players** sets how long you wait in a server's lobby: see [Waiting for players](#waiting-for-players)
+  below.
 - If anyone in a lobby chose **Players only**, that battle has no bots, for everyone in it.
 - Any bros35 server works: enter its address in Settings > Gameplay > Online, or **Reset server** for the public
   one. To run your own, see [Running a server](#running-a-server). Blank: every battle is against bots on your
   computer.
 - **Course Practice** is always offline.
+
+### Waiting for players
+
+Each player picks a wait in Settings > Gameplay > Online (**Wait for players**: 5 seconds to 1.5 minutes). A player's
+wait starts when they join the server's lobby, and the lobby starts its battle as soon as the **first** of its players'
+waits runs out - so nobody waits longer than they chose, and everyone who joined before then plays in that battle.
+
+| The lobby | The battle starts | The empty places |
+|---|---|---|
+| Real players on Auto or Never | When the first player's wait runs out | The server's bots fill them |
+| Anyone in it on Players only | When the first wait runs out, once at least 2 players are in | Out at "GO!" - no bots |
+| Alone, on Players only | Not yet: you keep waiting on "Matching..." until someone joins (Cancel leaves) | - |
+| 34 real players | At once | - |
+
+For example, with one player on 30 seconds and one on 1 minute:
+
+| Who joins first | Second player joins | What happens |
+|---|---|---|
+| 30 s player, at 0:00 | 1 min player, at 0:20 | The 30 s wait runs out at 0:30: the battle starts with both. |
+| 1 min player, at 0:00 | 30 s player, at 0:10 | The 30 s wait runs out at 0:40: the battle starts with both. |
+| 1 min player, at 0:00 | 30 s player, at 0:45 | The minute runs out first, at 1:00: the battle starts with both. |
+| 30 s player, at 0:00 | 1 min player, at 0:35 | That lobby closed at 0:30; the second player opens a new one. |
+
+A player on **Auto** goes to the server only when someone is already waiting there, so they always join an open
+lobby; **Always** never waits - its battles against bots start at once.
 
 ## Reporting a problem
 
@@ -74,21 +99,8 @@ Discord or anywhere else - with its **Bug report** or **Feature request** form. 
     nobody took.
   - **Players only:** real players only, as on Nintendo's servers - no bots. After your wait the battle starts with
     everyone in the lobby; alone, you wait until someone joins.
-- **Wait for players** (Settings > Gameplay > Online): how long you wait in a server's lobby for other players. Each
-  player's wait starts when they join, and the lobby closes as soon as the first of those waits runs out - so nobody
-  waits longer than they chose, and a player who joins before then plays in that battle. For example, with one player
-  on 30 seconds and one on 1 minute:
-
-  | Who joins first | Second player joins | What happens |
-  |---|---|---|
-  | 30 s player, at 0:00 | 1 min player, at 0:20 | The 30 s wait runs out at 0:30: the battle starts with both. |
-  | 1 min player, at 0:00 | 30 s player, at 0:10 | The 30 s wait runs out at 0:40: the battle starts with both. |
-  | 1 min player, at 0:00 | 30 s player, at 0:45 | The minute runs out first, at 1:00: the battle starts with both. |
-  | 30 s player, at 0:00 | 1 min player, at 0:35 | That lobby closed at 0:30; the second player opens a new one. |
-
-  A lobby with 34 players starts at once. When it closes, the server's bots fill the empty places - unless someone in
-  it chose Players only: then there are no bots, and the lobby doesn't start with fewer than 2 players. A player on
-  Auto goes to the server only when someone is already waiting there, so they always join an open lobby.
+- **Wait for players** (Settings > Gameplay > Online): how long you wait in a server's lobby for other players - see
+  [Waiting for players](#waiting-for-players).
 - **The bots** play the game's rules: they target players and each other, send the enemies they defeat, and drop out
   over the match - sooner the ones your enemies reach, which counts as your KO. Some replay runs you recorded earlier,
   so their tiles move.
