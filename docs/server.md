@@ -185,7 +185,9 @@ matchmaking, then eagle (WebSocket, bit-packed packets) for the match. The serve
   for the category's settings (weekly, Change Week goes 3 back), the player's name card (PutCommonData: the name and
   4 bytes, its level), the top 100, the player's own place (GetEstimateMyScoreRank) and, for the Results Graph,
   its place in each of the last 10 weeks - so 10 weeks are kept, in `ranking.txt` next to the runs. Scores over
-  99999 are refused, and at most 40 an hour count from one player.
+  99999 are refused, and at most 40 an hour count from one player. Only accounts made from a game's id are ranked
+(0xB2...): a game without one (bros35 from before 2026-11-28) is someone new each time it goes online, so its scores
+and name card aren't kept - it still sees the ranking.
 - **The game's own bot matches and Coin Ranking**: `runtime/net/localnex.c` hands every ranking call, and the score
   from its match report, to the bros35 server set (`POST /ranking/<method>?id=<the player's id>`: the body is the
   call's, the answer the server's - 200 with the reply, 400 with the NEX error). So one ranking holds everyone's
