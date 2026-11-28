@@ -17,6 +17,7 @@
 
 #include "../paths.h"
 #include "../platform.h"
+#include "../log.h"
 #include "posix.h"
 
 static mach_timebase_info_data_t tb;
@@ -90,6 +91,7 @@ bool plat_exe_path(char *buf, size_t size) {
 }
 
 void plat_exec(char *const argv[]) {
+    log_before_exec(argv ? "an update was installed" : "the same program");  // (the session log goes on there)
     if (argv) { execv(argv[0], argv); return; }
     char path[4096];
     if (plat_exe_path(path, sizeof path)) execv(path, *_NSGetArgv());

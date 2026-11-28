@@ -9,7 +9,7 @@
 #                                      make PLATFORM=android build/android/build/bros35game.so
 # The APK: next to this script, else the newest build/android/bros35-*-android.apk (tools/android/apk.sh).
 # --no-game: the APK and library only (adb push skips unchanged files anyway). --launch: start the app; --log: then
-# follow the runtime's log (bros35.log) and the app's logcat, and save both next to this script.
+# follow the runtime's newest session log (logs/) and the app's logcat, and save both next to this script.
 # bash 3.2 (macOS) compatible.
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -62,7 +62,9 @@ fi
 if [ -n "$LOG" ]; then
     echo "following the log for 60 s (saved as bros35.log and logcat.txt next to this script)"
     sleep 60
-    "$ADB" shell cat "$ROOT/bros35.log" > "$HERE/bros35.log" 2>/dev/null || true
+    # (the newest session log: logs/bros35_<date>_<time>.log, runtime/log.c)
+    NEWEST=$("$ADB" shell ls -t "$ROOT/logs" 2>/dev/null | tr -d '\r' | grep '^bros35_' | head -1)
+    "$ADB" shell cat "$ROOT/logs/$NEWEST" > "$HERE/bros35.log" 2>/dev/null || true
     "$ADB" logcat -d > "$HERE/logcat.txt" 2>/dev/null || true
     tail -30 "$HERE/bros35.log"
     echo "--- logcat (errors) ---"

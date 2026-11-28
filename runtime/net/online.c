@@ -150,17 +150,21 @@ bool custom_server_map_connect(uint32_t ip_net, uint16_t port, uint32_t *real_ip
     return false;
 }
 
-// How many players wait for a match on the bros35 server (its GET /status, server/conn.c): -2 it can't be reached
-// (1.5 s to connect, 1.5 s to answer), -1 it answered without saying (a server from before 2026-11-27)
-int online_server_waiting(void) {
+// An HTTP request to the bros35 server (server/conn.c answers GET /status, /runs, /habits and POST /runs, then
+// closes): the answer's body (malloc'd, NUL-terminated), its length and its status; NULL when it can't be reached
+// (connect_ms to connect, then wait_ms with nothing coming). At most max bytes. (body: a POST's, bn bytes)
+char *online_server_request(const char *method, const char *path, const void *body, size_t bn, size_t *len,
+                            int *status, int connect_ms, int wait_ms, size_t max) {
+    *len = 0;
+    if (status) *status = 0;
     uint32_t ip = custom_server_ip();
-    if (!ip) return -2;
+    if (!ip) return NULL;
     char host[128];
     uint16_t port;
     custom_server_parts(host, sizeof host, &port);
     net_host_init();
     hsock s = socket(AF_INET, SOCK_STREAM, 0);
-    if (s == BAD_SOCK) return -2;
+    if (s == BAD_SOCK) return NULL;
 #ifdef _WIN32
     u_long nb = 1;
     ioctlsocket(s, FIONBIO, &nb);
@@ -174,32 +178,81 @@ int online_server_waiting(void) {
     fd_set w;
     FD_ZERO(&w);
     FD_SET(s, &w);
-    struct timeval tv = {1, 500000};
+    struct timeval tv = {connect_ms / 1000, (connect_ms % 1000) * 1000};
     int err = 1;
     socklen_t el = sizeof err;
     if (select((int)s + 1, NULL, &w, NULL, &tv) != 1 || getsockopt(s, SOL_SOCKET, SO_ERROR, (char *)&err, &el) || err) {
         sock_close(s);
-        return -2;
+        return NULL;
     }
 #ifdef _WIN32
     nb = 0;
     ioctlsocket(s, FIONBIO, &nb);
-    DWORD to = 1500;
+    DWORD to = (DWORD)wait_ms;
     setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, (const char *)&to, sizeof to);
 #else
     fcntl(s, F_SETFL, fl);
-    struct timeval rt = {1, 500000};
+    struct timeval rt = {wait_ms / 1000, (wait_ms % 1000) * 1000};
     setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &rt, sizeof rt);
 #endif
-    static const char req[] = "GET /status HTTP/1.1\r\nHost: bros35-server\r\nConnection: close\r\n\r\n";
-    send(s, req, (int)sizeof req - 1, 0);
-    char buf[1024];
-    int got = 0, k;
-    while (got < (int)sizeof buf - 1 && (k = (int)recv(s, buf + got, (int)sizeof buf - 1 - got, 0)) > 0) got += k;
+    char req[320];
+    int rl = body ? snprintf(req, sizeof req, "%s %s HTTP/1.1\r\nHost: bros35-server\r\nContent-Type: text/plain\r\n"
+                             "Content-Length: %zu\r\nConnection: close\r\n\r\n", method, path, bn)
+                  : snprintf(req, sizeof req, "%s %s HTTP/1.1\r\nHost: bros35-server\r\nConnection: close\r\n\r\n",
+                             method, path);
+    send(s, req, rl, 0);
+    for (size_t at = 0; body && at < bn;) {  // (the body: blocking, in pieces)
+        int w = (int)send(s, (const char *)body + at, (int)(bn - at > 65536 ? 65536 : bn - at), 0);
+        if (w <= 0) {
+            sock_close(s);
+            return NULL;
+        }
+        at += (size_t)w;
+    }
+    size_t cap = 65536, got = 0;
+    char *buf = malloc(cap + 1);
+    int k = 0;
+    while (buf && got < max + 512) {
+        if (got == cap) {
+            char *more = realloc(buf, (cap *= 2) + 1);
+            if (!more) break;
+            buf = more;
+        }
+        if ((k = (int)recv(s, buf + got, (int)(cap - got), 0)) <= 0) break;
+        got += (size_t)k;
+    }
     sock_close(s);
+    if (!buf) return NULL;
     buf[got] = 0;
-    const char *at = strstr(buf, "\"waiting\":");
-    return at ? atoi(at + 10) : -1;
+    char *at = strstr(buf, "\r\n\r\n");
+    if (!at || strncmp(buf, "HTTP/1.", 7) || k < 0) {  // (k < 0: cut off by the wait - not all of it)
+        free(buf);
+        return NULL;
+    }
+    if (status) *status = atoi(buf + 9);
+    at += 4;
+    *len = got - (size_t)(at - buf);
+    memmove(buf, at, *len + 1);
+    return buf;
+}
+
+char *online_server_get(const char *path, size_t *len, int connect_ms, int wait_ms, size_t max) {
+    int status;
+    char *b = online_server_request("GET", path, NULL, 0, len, &status, connect_ms, wait_ms, max);
+    if (b && status != 200) free(b), b = NULL, *len = 0;
+    return b;
+}
+
+// How many players wait for a match on the bros35 server (its GET /status, server/conn.c): -2 it can't be reached
+// (1.5 s to connect, 1.5 s to answer), -1 it answered without saying (a server from before 2026-11-27)
+int online_server_waiting(void) {
+    size_t n;
+    char *t = online_server_get("/status", &n, 1500, 1500, 1024);
+    if (!t) return -2;
+    const char *at = strstr(t, "\"waiting\":");
+    int v = at ? atoi(at + 10) : -1;
+    free(t);
+    return v;
 }
 
 bool online_redirect(const char *host, char *ip, size_t n) {

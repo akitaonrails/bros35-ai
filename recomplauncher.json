@@ -767,8 +767,8 @@
       { "path": "{local}/bros35/save" }
     ],
     "logs": [
-      { "path": "{install}", "if": "{install}/bros35.exe" },
-      { "path": "{local}/bros35" }
+      { "path": "{install}/logs", "if": "{install}/bros35.exe" },
+      { "path": "{local}/bros35/logs" }
     ],
     "data": [
       { "path": "{install}", "if": "{install}/bros35.exe" },
@@ -777,7 +777,7 @@
   },
   "actions": [
     { "id": "saves", "label": "Save folder", "open": "saves" },
-    { "id": "logs", "label": "Log folder", "help": "bros35.log holds the latest run, bros35.previous.log the one before.", "open": "logs" },
+    { "id": "logs", "label": "Log folder", "help": "Each start of bros35 writes a new log here, named by its date and time; the newest 10 are kept.", "open": "logs" },
     { "id": "cache", "label": "Shader cache", "help": "Shaders and pipelines the game has built. Clearing it only helps if graphics look wrong after an update; they are built again on the next start.", "clear": "data/cache" }
   ],
   "looks": { "graphics": "vulkan" }

@@ -5,9 +5,12 @@
 // credited to that player - and meanwhile they target players and each other and send them enemies. Once every real
 // player is out the rest goes faster, until one bot is left.
 //
-// The bots send no input: their tiles wait at the start like a lagging player's. The game applies their other
-// messages anyway (bros35's remote-player waiting override, runtime/net/bots.c rt_remote_waiting), so every message
-// they send happens at frame 0 of the input chunk that never comes.
+// A bot replays a real player's recorded run whenever the server has any (ghosts.c): its tile shows that run, its
+// enemies are the ones that run stomped, its target changes come where that player's did. A bot without one sends
+// no input - its tile waits at the start like a lagging player's - and plays by a real player's habits (habits.c):
+// enemies as often as that player sent them, the kinds players send, new targets as often. The game applies those
+// bots' messages anyway (bros35's remote-player waiting override, runtime/net/bots.c rt_remote_waiting), so every
+// message they send happens at frame 0 of the input chunk that never comes.
 #include "match.h"
 
 #define BOT_FRAME 0
@@ -150,11 +153,12 @@ static void say_dead(Match *m, int i, int killer) {
 void bots_say_dead(Match *m, int id, int killer) {
     if (id >= 0 && id < 35) say_dead(m, id, killer);
 }
-// ChangeTarget: whom a player sends its enemies to (bit i: player i); the 8 bits before it are 0 in the game's own
-static void say_target(Match *m, int i, uint64_t mask) {
+// ChangeTarget: whom a player sends its enemies to (bit i: player i), after its targeting mode (players' runs: 0 at
+// random, re-rolled every few seconds; 1 its attackers - nobody until someone attacks; 2 - 4 others)
+static void say_target(Match *m, int i, int mode, uint64_t mask) {
     Bw w = {0};
     bw_put(&w, (uint64_t)i, 7);
-    bw_put(&w, 0, 8);
+    bw_put(&w, (uint64_t)mode & 0xff, 8);
     bw_put(&w, mask, 35);
     bw_put(&w, BOT_FRAME, 5);
     match_send(m, -1, m->p[i].node, RPC_TARGET, &w);
@@ -169,28 +173,16 @@ static void say_attack(Match *m, int i, uint64_t mask, uint32_t kind) {
     bw_put(&w, BOT_FRAME, 5);
     match_send(m, -1, m->p[i].node, RPC_ATTACK, &w);
     bw_free(&w);
+    bots_count_attack(m, mask);
+}
+void bots_count_attack(Match *m, uint64_t mask) {
+    m->sent++;
+    for (int i = 0; i < 35; i++)
+        if ((mask >> i & 1) && m->is_human[i]) { m->sent_players++; break; }
 }
 
-// The enemies the bots send: the game's enemy kinds (3 Goomba, 4-6 Koopa Troopa, 7-10 Paratroopa, 11 Spiny, 12
-// Piranha Plant, 13 Buzzy Beetle, 14 Bullet Bill, 15 Blooper, 16 Lakitu, 17 Hammer Bro, 18 Podoboo, 19-23 Cheep Cheep,
-// 24-26 Bowser), weighted as players meet them: mostly Goombas and Koopas
-static uint32_t pick_enemy(uint64_t since_go_ms) {
-    static const struct { uint8_t kind, weight; } k[] = {
-        {3, 34}, {4, 16}, {5, 8}, {7, 8}, {13, 6}, {11, 5}, {14, 5}, {19, 4}, {17, 4}, {15, 3}, {16, 2}, {24, 1},
-    };
-    int total = 0;
-    for (size_t i = 0; i < sizeof k / sizeof *k; i++) total += k[i].weight;
-    for (;;) {
-        int r = (int)(rnd() % (uint32_t)total);
-        for (size_t i = 0; i < sizeof k / sizeof *k; i++) {
-            if (r < k[i].weight) {
-                if (k[i].kind == 24 && since_go_ms < 90000) break;  // (Bowser comes from a castle: not in the first minutes)
-                return k[i].kind;
-            }
-            r -= k[i].weight;
-        }
-    }
-}
+// The enemies the bots send: the kinds players send (habits.c habits_enemy)
+#define pick_enemy habits_enemy
 
 // ---------------------------------------------------------------- the bots' play
 bool bots_player_in(const Match *m, int id) {
@@ -210,6 +202,19 @@ int bots_credit(const Match *m, int b, uint64_t now) {
         for (int k = 0; k < m->n; k++)
             if (m->h[k].id >= 0 && player_in(m, m->h[k].id)) return m->h[k].id;
     return 127;
+}
+int bots_in_count(const Match *m) {
+    int n = 0;
+    for (int i = 0; i < 35; i++) n += in_match(m, i);
+    return n;
+}
+// a bot's knockout now: a player's whose enemies reached it lately, else now and then a bot's that had it targeted
+int bots_killer(const Match *m, int b, uint64_t now) {
+    int killer = bots_credit(m, b, now);
+    if (killer == 127 && chance(40))
+        for (int i = 0; i < 35; i++)
+            if (!m->is_human[i] && m->alive[i] && i != b && (m->target_mask[i] >> b & 1)) return i;
+    return killer;
 }
 static int players_in(const Match *m) {
     int n = 0;
@@ -232,16 +237,49 @@ static void choose_target(Match *m, int b, uint64_t now) {
         cand[n] = i, weight[n] = m->is_human[i] ? 3 : 2;
         total += weight[n++];
     }
-    m->next_retarget[b] = now + (uint64_t)rnd_in(15000, 40000);
+    BotStyle st;
+    habits_style(m->style[b], &st);
+    m->next_retarget[b] = now + (uint64_t)st.retarget_ms * (uint64_t)rnd_in(70, 130) / 100;
     int t = -1;
     if (total) {
         int r = (int)(rnd() % (uint32_t)total);
         for (int i = 0; i < n && t < 0; i++)
             if ((r -= weight[i]) < 0) t = cand[i];
     }
-    if (t == m->target[b]) return;
+    if (t == m->target[b] && m->target_mask[b] == (t >= 0 ? 1ull << t : 0)) return;
     m->target[b] = t;
-    if (t >= 0) say_target(m, b, 1ull << t);
+    m->target_mask[b] = t >= 0 ? 1ull << t : 0;
+    m->target_mode[b] = 0;
+    if (t >= 0) say_target(m, b, 0, m->target_mask[b]);
+}
+
+// A replaying bot's target change, where its run had one: the same targeting mode, whom it chooses again here -
+// mode 1 the players and bots that target it (its attackers; nobody, if none), any other one somebody at random (a
+// real player as likely as 1.5 bots)
+void bots_run_target(Match *m, int b, int mode, uint64_t now) {
+    if (b < 0 || b >= 35 || m->is_human[b] || !m->alive[b]) return;
+    uint64_t mask = 0;
+    if (mode == 1) {
+        for (int i = 0; i < 35; i++)
+            if (i != b && in_match(m, i) && (m->target_mask[i] >> b & 1)) mask |= 1ull << i;
+    } else {
+        int cand[35], weight[35], n = 0, total = 0;
+        for (int i = 0; i < 35; i++) {
+            if (i == b || !in_match(m, i)) continue;
+            cand[n] = i, weight[n] = m->is_human[i] ? 3 : 2;
+            total += weight[n++];
+        }
+        int r = total ? (int)(rnd() % (uint32_t)total) : 0;
+        for (int i = 0; i < n && !mask; i++)
+            if ((r -= weight[i]) < 0) mask = 1ull << cand[i];
+    }
+    m->next_retarget[b] = now + 60000;  // (its run decides when: this only if the run ends first)
+    m->target_mode[b] = mode;
+    m->target_mask[b] = mask;
+    m->target[b] = -1;
+    for (int i = 0; i < 35 && m->target[b] < 0; i++)
+        if (mask >> i & 1) m->target[b] = i;
+    say_target(m, b, mode, mask);
 }
 
 void bots_knocked_out(Match *m, int b, int killer, uint64_t now, bool said) {
@@ -252,10 +290,16 @@ void bots_knocked_out(Match *m, int b, int killer, uint64_t now, bool said) {
     m->scripted[b] = false;
     if (!said) say_dead(m, b, killer);
     for (int i = 0; i < 35; i++)
-        if (m->target[i] == b) m->next_retarget[i] = now;  // (their target is gone: a new one next tick)
+        if (m->target_mask[i] >> b & 1) m->next_retarget[i] = now;  // (their target is gone: a new one next tick)
     LOG("[match %u] bot %d is out%s (%d bots left)\n", m->gid, b,
         killer < 35 && m->is_human[killer] ? ", knocked out by a player" : "", m->bots_left);
     bots_check_winner(m);
+}
+
+static bool bot_watched(const Match *m, int b) {
+    for (int k = 0; k < m->n; k++)
+        if (!m->h[k].left && m->h[k].watching == b) return true;
+    return false;
 }
 
 // The match, from "GO!": the bots go out over its length - many early, the last few holding on; meanwhile each bot
@@ -265,12 +309,21 @@ static void *play_thread(void *arg) {
     Match *m = arg;
     uint64_t go = mono_ms(), rate = (uint64_t)(g_cfg.enemies > 0 ? g_cfg.enemies : 100);
     pthread_mutex_lock(&m->lk);
+    int styled = 0;
     for (int i = 0; i < 35; i++) {
         m->target[i] = -1;
+        m->target_mask[i] = 0;
+        // (a bot without a run plays by a real player's habits: whose, now - -1 bros35's guesses, with too few runs)
+        m->style[i] = m->is_human[i] || m->scripted[i] ? -1 : habits_pick();
+        styled += m->style[i] >= 0;
+        BotStyle st;
+        habits_style(m->style[i], &st);
         m->next_retarget[i] = go + (uint64_t)rnd_in(1000, 6000);
-        m->next_attack[i] = go + (uint64_t)rnd_in(8000, 20000) * 100 / rate;  // (a player's first defeated enemies take a while)
-        m->hit_ms[i] = 0, m->hits[i] = 0, m->due_ko[i] = 0;
+        m->next_attack[i] = go + (uint64_t)st.first_attack_ms * 100 / rate;  // (a player's first defeated enemies take a while)
+        m->hit_ms[i] = 0, m->hits[i] = 0, m->due_ko[i] = 0, m->pop_kind[i] = 0, m->pop_ms[i] = 0;
     }
+    if (styled) LOG("[match %u] %d bots without a run play by real players' habits (%d runs known)\n", m->gid, styled,
+                    habits_count());
     uint64_t next_ko = go + (uint64_t)(g_cfg.bots_fast ? 1500 : 3000) + (uint64_t)pace(m, players_in(m));
     pthread_mutex_unlock(&m->lk);
     bool were_in = true;
@@ -293,7 +346,7 @@ static void *play_thread(void *arg) {
         were_in = players > 0;
         // the knockouts the players' enemies caused
         for (int b = 0; b < 35 && m->bots_left > keep; b++)
-            if (m->due_ko[b] && now >= m->due_ko[b] && m->alive[b] && !m->scripted[b])
+            if (m->due_ko[b] && now >= m->due_ko[b] && m->alive[b])  // (a replaying bot's run stops there)
                 bots_knocked_out(m, b, player_in(m, m->due_killer[b]) ? m->due_killer[b] : 127, now, false);
         // the match's pace: a bot goes out - more likely one a player's enemies reached lately (that player's
         // knockout), otherwise by a fall or the clock, or another bot's enemies. (Not one replaying a run: its run
@@ -301,38 +354,42 @@ static void *play_thread(void *arg) {
         if (now >= next_ko && m->bots_left > keep) {
             int pick = -1, total = 0;
             for (int i = 0; i < 35; i++) {
-                if (m->is_human[i] || !m->alive[i] || m->scripted[i]) continue;
+                // (a replaying bot only once every player is out - the rest goes faster - and not one being watched)
+                if (m->is_human[i] || !m->alive[i] || (m->scripted[i] && (players || bot_watched(m, i)))) continue;
                 int w = m->hit_ms[i] && now - m->hit_ms[i] < 15000 ? 4 : 1;
                 total += w;
                 if ((int)(rnd() % (uint32_t)total) < w) pick = i;
             }
-            if (pick >= 0) {
-                int killer = bots_credit(m, pick, now);
-                if (killer == 127 && chance(40))  // (another bot's enemies: one that had it targeted)
-                    for (int i = 0; i < 35; i++)
-                        if (!m->is_human[i] && m->alive[i] && m->target[i] == pick) { killer = i; break; }
-                bots_knocked_out(m, pick, killer, now, false);
-            }
+            if (pick >= 0) bots_knocked_out(m, pick, bots_killer(m, pick, now), now, false);
             next_ko = now + PACE();
         }
         // targets and enemies
         for (int b = 0; b < 35; b++) {
             if (m->is_human[b] || !m->alive[b]) continue;
-            if (now >= m->next_retarget[b] || (m->target[b] >= 0 && !in_match(m, m->target[b]))) choose_target(m, b, now);
+            bool gone = false;
+            for (int i = 0; i < 35 && !gone; i++) gone = (m->target_mask[b] >> i & 1) && !in_match(m, i);
+            if (now >= m->next_retarget[b] || gone) choose_target(m, b, now);
             if (m->scripted[b] || now < m->next_attack[b]) continue;  // (a replaying bot: the enemies its run stomps)
-            int field = m->bots_left + players;  // (a defeated enemy every 6-14 s; in the last ten, every 4-10 s)
-            int lo = field > 10 ? 6000 : 4000, hi = field > 10 ? 14000 : 10000;
-            m->next_attack[b] = now + (uint64_t)rnd_in(lo, hi) * 100 / rate;
-            if (m->target[b] >= 0 && g_cfg.enemies > 0) say_attack(m, b, 1ull << m->target[b], pick_enemy(now - go));
+            // (as often as its player sent them, give or take; a bit more often in the last ten - bros35's guess
+            // without habits: every 6-14 s, 4-10 s in the last ten)
+            BotStyle st;
+            habits_style(m->style[b], &st);
+            int field = m->bots_left + players;
+            uint64_t gap = st.attack_gap_ms ? (uint64_t)st.attack_gap_ms * (uint64_t)rnd_in(60, 140) / 100 : 600000;
+            if (m->style[b] < 0) gap = (uint64_t)(field > 10 ? rnd_in(6000, 14000) : rnd_in(4000, 10000));
+            else if (field <= 10) gap = gap * 7 / 10;
+            m->next_attack[b] = now + gap * 100 / rate;
+            if (m->target_mask[b] && g_cfg.enemies > 0) say_attack(m, b, m->target_mask[b], pick_enemy(now - go));
         }
         ghosts_tick(m, now, keep);
         pthread_mutex_unlock(&m->lk);
     }
     pthread_mutex_lock(&m->lk);
     m->bots_thread = false;
-    int left = m->bots_left;
+    int left = m->bots_left, sent = m->sent, to_players = m->sent_players, pops = m->pops_sent;
     pthread_mutex_unlock(&m->lk);
-    LOG("[match %u] the bots are done: %d left\n", m->gid, left);
+    LOG("[match %u] the bots are done: %d left; they sent %d enemies (%d to real players), and %d of the players' "
+        "reached replaying bots' courses\n", m->gid, left, sent, to_players, pops);
     match_unref(m);
     return NULL;
 }
@@ -356,15 +413,22 @@ void bots_go(Match *m) {
 
 // a player's enemies reaching bots: each may knock its bot out a few seconds later (more likely the more of them it
 // got lately), credited to that player; a bot they reached is likelier to go out at the match's pace
-void bots_attack_from(Match *m, int id, uint64_t mask) {
+// A replaying bot's course gets the enemy itself, with its next input (ghosts.c send_chunk): one every 2 s at most,
+// as a player's game would put it in that player's course - its Mario runs its recorded way, and may run into it.
+void bots_attack_from(Match *m, int id, uint64_t mask, uint32_t kind) {
     uint64_t now = mono_ms();
     for (int b = 0; b < 35; b++) {
         if (!(mask >> b & 1) || m->is_human[b] || !m->alive[b]) continue;
+        if (m->scripted[b] && m->run[b].active && kind >= 3 && kind <= 26 && now - m->pop_ms[b] >= 2000)
+            m->pop_kind[b] = kind, m->pop_from[b] = id, m->pop_ms[b] = now;
         m->hits[b] = m->hit_ms[b] && now - m->hit_ms[b] < 20000 ? m->hits[b] + 1 : 1;
         m->hit_ms[b] = now;
         m->hit_by[b] = id;
+        // (a replaying bot: half as likely - the enemy also goes into its course, where it may knock it out itself)
         int p = 12 + 6 * (m->hits[b] - 1);
-        if (!m->due_ko[b] && chance(p > 60 ? 60 : p)) {
+        if (p > 60) p = 60;
+        if (m->scripted[b]) p /= 2;
+        if (!m->due_ko[b] && chance(p)) {
             m->due_ko[b] = now + (uint64_t)rnd_in(2000, 6000);
             m->due_killer[b] = id;
         }
@@ -373,7 +437,7 @@ void bots_attack_from(Match *m, int id, uint64_t mask) {
 
 void bots_player_out(Match *m, int id) {
     for (int i = 0; i < 35; i++)
-        if (m->target[i] == id) m->next_retarget[i] = 0;  // (its enemies go elsewhere)
+        if (m->target_mask[i] >> id & 1) m->next_retarget[i] = 0;  // (its enemies go elsewhere)
     bots_check_winner(m);
 }
 

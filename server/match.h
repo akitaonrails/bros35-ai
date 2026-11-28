@@ -50,6 +50,7 @@ typedef struct {
     int offset;       // idle frames first
     int chunk;        // the next input chunk to send
     uint64_t start;   // (mono_ms) when its first chunk's frames began
+    int out_frame;    // a copy's own knockout, this many frames in (0: where its run ends)
     bool active, dead_sent;
 } GhostRun;
 typedef struct GhostRec GhostRec;  // a player's run being recorded
@@ -79,7 +80,14 @@ struct Match {
     // the bots' play (bots.c)
     bool alive[35];
     int bots_left;
-    int target[35];
+    int target[35];            // whom each bot sends its enemies to (-1 nobody; the first of several)
+    uint64_t target_mask[35];  // (all of them: bit i, player i)
+    int target_mode[35];       // its targeting mode, as players' games say it (0 random, 1 its attackers, 2-4 others)
+    int style[35];             // (a bot without a run: whose habits it plays by - habits.c, -1 the defaults)
+    uint32_t pop_kind[35];     // an enemy a player sent to a replaying bot: it arrives in that bot's course with its
+    int pop_from[35];          // next input (0: none)
+    uint64_t pop_ms[35];
+    int sent, sent_players, pops_sent;  // (the bots' enemies: all, the ones to real players; players' to replaying bots)
     uint64_t next_attack[35], next_retarget[35], hit_ms[35], due_ko[35];
     int hits[35], hit_by[35], due_killer[35];
     bool bots_thread;
@@ -103,7 +111,11 @@ void match_send_raw(Match *m, int to, int from_node, int rpc, const uint8_t *p, 
 // bots.c (the match's lock held)
 void bots_handshake(Match *m);  // the server hosts: bots join, everyone is accepted and announced, the match starts
 void bots_go(Match *m);         // "GO!": the bots start playing
-void bots_attack_from(Match *m, int id, uint64_t mask);  // a player's enemies reaching bots
+void bots_attack_from(Match *m, int id, uint64_t mask, uint32_t kind);  // a player's enemies reaching bots
+void bots_run_target(Match *m, int b, int mode, uint64_t now);  // a replaying bot changes targets where its run did
+void bots_count_attack(Match *m, uint64_t mask);         // (a bot's enemies, for the match's last line)
+int bots_in_count(const Match *m);                       // (players and bots still in)
+int bots_killer(const Match *m, int b, uint64_t now);    // who a bot's knockout now goes to (a player, a bot, 127)
 void bots_player_out(Match *m, int id);                  // a player is out
 void bots_say_dead(Match *m, int id, int killer);        // (a player's Dead, said for it: one that left mid-match)
 void bots_check_winner(Match *m);                        // (after a knockout: one left is the winner)
@@ -126,3 +138,35 @@ void ghosts_record_end(Match *m, int hk);     // its run is over (kept if long e
 void ghosts_tile_death(Match *m, int hk, int id);  // a player's game: bot id's Mario died in its tile
 void ghosts_watched(Match *m, int id, uint64_t now);  // a player watches bot id: a run for it, if it has none
 void ghosts_free(Match *m);                   // (the match is gone)
+// the runs for a bros35 game's own bot matches (conn.c GET /runs): the newest of each course, one text (malloc'd)
+char *ghosts_bundle(size_t *n);
+void ghosts_habits_backfill(void);
+// A run a bros35 game recorded in its own bot match, sent to this server (conn.c POST /runs; ip: the sender's, for
+// its limits): checked line by line and kept as this server's own (its habits too), so the bots here and in every
+// game that fetches /runs play like that player. -> the answer's HTTP status (200 kept or already here, 400 refused,
+// 429 too many) and a word on it in why
+int ghosts_upload(const char *body, size_t n, const char *ip, char *why, size_t wn);  // (srv_start: a server with runs but no habits yet reads them from its runs)
+
+// habits.c: what real players do in a match - how often they send enemies and which, when they change targets and
+// how, how long they last and how they go out - summed up from every run recorded (a line each in
+// <ghost_dir>/habits.txt; a game's own server reads the server's too, from shared_dir). Bots without a run play by a
+// real player's habits; with too few runs yet, by bros35's own guesses.
+typedef struct {
+    double secs;             // the run's length
+    int frames, attacks, retargets, pops, items, place;  // (place: players and bots still in as it went out)
+    double first_attack;     // seconds after GO (-1: none)
+    int kinds[32];           // the enemies it sent, by kind
+    int modes[8];            // its target changes, by targeting mode
+    int course;              // the match's first course
+    char out;                // how it went out: 'f' a fall / the clock / an enemy, 'b' a bot, 'p' a player, 'n' not
+} HabitRun;
+typedef struct {
+    int first_attack_ms, attack_gap_ms, retarget_ms, mode;  // (attack_gap_ms 0: it sends none)
+} BotStyle;
+void habits_init(void);
+void habits_add(const HabitRun *h);              // a run just recorded
+int habits_count(void);                          // runs known
+int habits_pick(void);                           // a real player's run to play by, at random (-1: too few known)
+void habits_style(int pick, BotStyle *s);        // its habits (pick -1: bros35's guesses)
+uint32_t habits_enemy(uint64_t since_go_ms);     // an enemy kind, as players send them
+char *habits_text(size_t *n);                    // the newest lines (conn.c GET /habits; malloc'd)

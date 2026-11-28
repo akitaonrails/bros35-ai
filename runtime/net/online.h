@@ -23,6 +23,12 @@ bool online_server_set(void);
 bool custom_server_active(void);
 // How many players wait for a match on it now (its status answer): -2 it can't be reached, -1 it doesn't say
 int online_server_waiting(void);
+// An HTTP GET of its (/status, /runs, /habits): the body (malloc'd, NUL-terminated), NULL if it can't be reached or
+// doesn't answer 200; at most max bytes
+char *online_server_get(const char *path, size_t *len, int connect_ms, int wait_ms, size_t max);
+// any request (GET, POST with body), the answer whatever its status (*status: its HTTP status)
+char *online_server_request(const char *method, const char *path, const void *body, size_t bn, size_t *len,
+                            int *status, int connect_ms, int wait_ms, size_t max);
 // A connection the game makes to ip_net:port (network order) that belongs to the bros35 server: true and the real
 // address to connect to (the server's port for the initial game-server connection), plain (no TLS, as it serves).
 bool custom_server_map_connect(uint32_t ip_net, uint16_t port, uint32_t *real_ip, uint16_t *real_port);

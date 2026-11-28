@@ -75,8 +75,13 @@ NOTABLE = [
 ]
 
 
+# (each line of a session log since 2026-11-28 starts with the clock time and the seconds since the start:
+# "[19:30:05.123 +12.345] " - runtime/log.c)
+TIME_RE = re.compile(r"^\[\d\d:\d\d:\d\d\.\d{3} \+[\d.]+\] ")
+
+
 def parse(text):
-    lines = text.splitlines()
+    lines = [TIME_RE.sub("", ln) for ln in text.splitlines()]
     r = {"backend": None, "gpu": None, "gpus": [], "api": None, "driver": None, "os": None, "cpu": None,
          "build": None, "settings": None, "swapchain": None, "integrated": False, "fps": [], "slow": [],
          "notable": {}, "end": None, "end_line": None, "lines": len(lines)}
@@ -143,7 +148,7 @@ def parse(text):
             devlost = True
         elif ln.startswith("[hang] ====="):
             hang = True
-        elif ln.strip() == "window closed":
+        elif ln.strip() == "window closed" or ln.startswith("[exit] "):
             closed = True
         for label, rx in NOTABLE:
             if rx.search(ln):
@@ -199,7 +204,7 @@ def summarize(r):
     if r["settings"]: st.append(code(r["settings"], 120))
     if r["swapchain"]: st.append(f"window {r['swapchain']}")
     out.append("- **Graphics settings:** " + ("; ".join(st) if st else "not in the log"))
-    end = {"ok": "clean exit (window closed)",
+    end = {"ok": "clean exit",
            "crash": "crash" + (f" ({clean(r.get('crash_head'), 80)})" if r.get("crash_head") else "") + f": {code(r['end_line'] or '')}",
            "device-lost": f"the GPU device was lost: {code(r['end_line'] or '')}",
            "hang": f"hang (the hang report is in the log){': ' + code(r['end_line']) if r['end_line'] else ''}",
@@ -230,8 +235,8 @@ def render(entries, total):
            "This is an automatic summary of the bros35 log files attached to this issue. It only reads the logs, "
            "so a person will still look at the details.",
            "",
-           "For a new report, please attach `bros35.log` from the folder that holds bros35's `save` folder (it "
-           "always holds the latest run; `bros35.previous.log` there is the run before)."]
+           "For a new report, please attach the log of the play session where the problem happened: each start of "
+           "bros35 writes a new one in its `logs` folder (`bros35_<date>_<time>.log`; the newest 10 are kept)."]
     for k, (src, r) in enumerate(entries):
         out += ["", f"#### {'Newest log' if k == 0 else 'Earlier log'}: {src}"]
         out.append(summarize(r) if isinstance(r, dict) else f"- Could not read this log: {clean(r, 120)}")

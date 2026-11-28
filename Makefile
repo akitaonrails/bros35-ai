@@ -213,6 +213,16 @@ SRV_OBJ  := $(patsubst server/%.c,$(B)/srv/%.o,$(SRV_SRC))
 RTFLAGS  := -O2 -g -fno-strict-aliasing -Wall -Wno-unused-function -Iruntime -Iruntime/nvn $(DEPINC) $(OSFLAGS) $(WINDOWFLAG)
 CXXFLAGS := -O2 -g -std=c++17 -I$(IMGUI) -I$(IMGUI)/backends -Iruntime -Iruntime/nvn $(DEPINC) $(WINDOWFLAG)
 $(B)/rt/nup.o: RTFLAGS += $(NUP_FLAGS)
+# the build's commit and date, on the session log's first lines (runtime/log.c); "-dirty": built with changes not
+# committed. The stamp changes only when they do, so log.o is rebuilt then.
+BUILD_COMMIT := $(shell git rev-parse --short=7 HEAD 2>/dev/null)$(if $(shell git status --porcelain --untracked-files=no 2>/dev/null),-dirty)
+BUILD_DATE   := $(shell date +%Y-%m-%d)
+$(B)/rt/log.o: RTFLAGS += -DBROS35_COMMIT='"$(or $(BUILD_COMMIT),unknown)"' -DBROS35_BUILD_DATE='"$(BUILD_DATE)"'
+$(B)/rt/log.o: $(B)/build_info.stamp
+$(B)/build_info.stamp: FORCE
+	@mkdir -p $(dir $@)
+	@echo '$(BUILD_COMMIT) $(BUILD_DATE)' | cmp -s - $@ || echo '$(BUILD_COMMIT) $(BUILD_DATE)' > $@
+FORCE:
 
 all: $(EXE) $(if $(GEN_SRC),$(GAMELIB))
 

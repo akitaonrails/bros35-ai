@@ -128,6 +128,7 @@ static _Atomic uint64_t g_moved_ms[35];  // when each player's playback last pla
 static uint32_t g_frame_seen[35];
 static uint64_t g_watch_switch_ms;
 static bool g_fresh_runs = true;  // (watching a course that hadn't started gets the server to start a run on it)
+static uint64_t g_tiles_at;       // (the [bots] line on the other players' courses: every 15 s of a match)
 
 static bool is_remote(uint64_t p) {
     return p >= GUEST_LO && p < GUEST_HI && LD64(p) == MAIN_BASE + REMOTE_VTABLE;
@@ -237,6 +238,24 @@ void rt_spectate_frame(Cpu *c) {  // (tools/patches.py: 0x7760's entry, every fr
             }
         }
     }
+    // 10 s into a match, then every 15 s: how many of the other players' courses move, stand still (a bot without a run: its tile waits at
+    // the start), or are out - what a report of bots not showing in their tiles needs
+    if (!g_tiles_at) g_tiles_at = now - 5000;
+    else if (now - g_tiles_at >= 15000) {
+        g_tiles_at = now;
+        int mov = 0, still = 0, out = 0;
+        for (int i = 0; i < 35; i++) {
+            uint64_t p = LD64(players + (uint64_t)i * 8);
+            if (!is_remote(p)) continue;
+            int id = LD8(p + 0x1f0);
+            if (LD8(p + 0x158)) out++;
+            else if (moving(id, now)) mov++;
+            else still++;
+        }
+        extern bool game_in_play(void);  // (runtime/hle/game.c)
+        LOG("[bots] the other players' courses: %d moving, %d standing still, %d out; the player is %s\n", mov, still,
+            out, game_in_play() ? "playing" : LD32(mgr + 0x2a8) == 10 ? "watching" : "out or between courses");
+    }
     // Watching (state 10): the watched player out for 1.5 s (the game moves on only once its playback has nothing
     // queued - a run's last input chunk can stay behind its knockout for good), or its course standing still for 3 s
     // while another moves or one hasn't started: watch another (moving, else not started, else the game's own pick).
@@ -310,7 +329,7 @@ void bots_hooks_init(void) {  // (runtime/hle/game.c game_hooks_init: each boot,
 void bots_relay_connecting(void) {
     g_reported = 0, g_report = 0;
     for (int i = 0; i < 35; i++) g_input_ms[i] = 0, g_moved_ms[i] = 0, g_frame_seen[i] = 0;
-    g_watch_switch_ms = 0, g_fresh_runs = true;
+    g_watch_switch_ms = 0, g_fresh_runs = true, g_tiles_at = 0;
 }
 
 // The game's relay connection is WebSocket frames, plain on a bros35 server (its own or one online): after the

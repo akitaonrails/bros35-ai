@@ -1,6 +1,6 @@
 // bros35-server: WebSocket connections (see srv.h). The game speaks WebSocket to both servers: NEX inside binary
 // messages, one PRUDP Lite packet each, and the relay's eagle packets, one a message.
-#include "srv.h"
+#include "match.h"  // (srv.h, and the runs and habits games fetch)
 
 #include <ctype.h>
 
@@ -223,6 +223,58 @@ bool conn_ws_accept(Conn *c, char *path, size_t pn) {
                               "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: %d\r\n"
                               "Connection: close\r\n\r\n%s", bl, body);
             send(c->s, resp, rl, SEND_FLAGS);
+            return false;
+        }
+        if (!strncmp(req, "POST /runs ", 11) && !header(req, "Sec-WebSocket-Key", key, sizeof key)) {
+            // A bros35 game sending a run its player made in a bot match on that computer (runtime/net/localnex.c):
+            // checked and kept like the runs played here (ghosts.c ghosts_upload) - answered, then closed
+            char cl[32] = "", why[120] = "", ip[64];
+            long want = header(req, "Content-Length", cl, sizeof cl) ? strtol(cl, NULL, 10) : -1;
+            int status = 400;
+            conn_ip(c, ip, sizeof ip);
+            char *colon = strrchr(ip, ':');
+            if (colon) *colon = 0;  // (the address alone: its port changes every time)
+            if (want < 0 || want > 256 * 1024) snprintf(why, sizeof why, "no length, or too big");
+            else {
+                char *body = malloc((size_t)want + 1);
+                size_t have = n - used < (size_t)want ? n - used : (size_t)want;
+                if (body) memcpy(body, req + used, have);
+                while (body && have < (size_t)want) {
+                    int k2 = (int)recv(c->s, body + have, (int)((size_t)want - have), 0);
+                    if (k2 <= 0) break;
+                    have += (size_t)k2;
+                }
+                if (!body || have < (size_t)want) snprintf(why, sizeof why, "cut short");
+                else status = ghosts_upload(body, have, ip, why, sizeof why);
+                free(body);
+            }
+            char resp[300];
+            int rl = snprintf(resp, sizeof resp, "HTTP/1.1 %d %s\r\nContent-Type: text/plain\r\nContent-Length: %zu\r\n"
+                              "Connection: close\r\n\r\n%s", status, status == 200 ? "OK" : status == 429 ? "Too Many Requests"
+                              : "Bad Request", strlen(why), why);
+            send(c->s, resp, rl, SEND_FLAGS);
+            return false;
+        }
+        bool runs = !strncmp(req, "GET /runs ", 10), habits = !strncmp(req, "GET /habits ", 12);
+        if ((runs || habits) && !header(req, "Sec-WebSocket-Key", key, sizeof key)) {
+            // A bros35 game fetching what its own bot matches play by (runtime/net/localnex.c): the players' recorded
+            // runs (ghosts.c ghosts_bundle) or their habits (habits.c) - answered, then closed. Only input and
+            // numbers: no names, no accounts.
+            size_t bl = 0;
+            char *body = runs ? ghosts_bundle(&bl) : habits_text(&bl);
+            char head[200];
+            int hl = snprintf(head, sizeof head,
+                              "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: %zu\r\nConnection: close\r\n\r\n", bl);
+            const char *parts[2] = {head, body ? body : ""};
+            size_t lens[2] = {(size_t)hl, body ? bl : 0};
+            for (int k = 0; k < 2; k++)
+                for (size_t at = 0; at < lens[k];) {
+                    int w = (int)send(c->s, parts[k] + at, (int)(lens[k] - at > 65536 ? 65536 : lens[k] - at), SEND_FLAGS);
+                    if (w <= 0) { k = 2; break; }
+                    at += (size_t)w;
+                }
+            LOG("[net] %s fetched the %s (%.0f KB)\n", c->peer, runs ? "recorded runs" : "players' habits", (double)bl / 1024.0);
+            free(body);
             return false;
         }
         if (strncmp(req, "GET ", 4) || !header(req, "Sec-WebSocket-Key", key, sizeof key)) return false;
