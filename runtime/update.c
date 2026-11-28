@@ -7,11 +7,20 @@
 //   working; game files, saves, settings, caches aren't in the zip and stay. Started again: the .old-update files
 //   are deleted (update_cleanup).
 // - Linux: the AppImage replaced by the new one, at the same path ($APPIMAGE: the Steam shortcut keeps working).
-// - macOS and the rest: the release page, to download it from.
+// - macOS: the dmg downloaded and opened (hdiutil, no window), its app copied next to this one (ditto), then the two
+//   swapped by renaming - this one to bros35.app.old-update (deleted at the next start) - and the new one started.
+//   Downloaded by curl, it carries no quarantine mark, so macOS opens it like the copy it replaces. Not from a
+//   read-only place (the dmg itself, App Translocation): the release page instead.
+// - Android: not yet (no curl there).
+// The newest release, pre-releases included (user 2026-11-27: updates inside the game on every platform, no
+// re-download): GitHub's ".../releases/latest" skips pre-releases, so the release list is asked for and the highest
+// version in it taken. Game files, saves, settings and caches are never touched; new game code, when an update needs
+// it, is built by the start screen from the game files already there.
 // Everything goes through the system's curl (Windows 10+, macOS and Linux have it; the FFmpeg here has no network) and,
 // on Windows, its tar (bsdtar: zip files). Nothing is sent but the requests themselves.
 // Tests: LARECOMP_UPDATE_FROM=<version>: as if this were that version (also with a source checkout, which doesn't
-// check otherwise); LARECOMP_UPDATE_AUTO=1: install what's found at once and exit (no restart).
+// check otherwise); LARECOMP_UPDATE_AUTO=1: install what's found at once and exit (no restart);
+// LARECOMP_UPDATE_API=<url>: the release list from there instead (file:// too: a saved list, local assets).
 #include "update.h"
 
 #include <dirent.h>
@@ -33,7 +42,11 @@
 
 extern const char *rt_version(void);  // runtime/ui/launcher.mm
 
-#define LATEST "https://api.github.com/repos/gminustwo/bros35/releases/latest"
+#define RELEASES "https://api.github.com/repos/gminustwo/bros35/releases?per_page=30"
+static const char *releases_url(void) {
+    const char *e = getenv("LARECOMP_UPDATE_API");
+    return e && *e ? e : RELEASES;
+}
 
 #if defined(_WIN32)
 #define ASSET_END "-windows.zip"
@@ -189,13 +202,37 @@ static const char *local_version(void) {
     return e && *e ? e : rt_version();
 }
 
+#ifdef __APPLE__
+// The .app this runs from (.../bros35.app, from .../bros35.app/Contents/MacOS/bros35); false: not an app bundle
+static bool app_bundle(char *out, size_t n) {
+    if (!exe_dir(out, n)) return false;
+    size_t l = strlen(out);
+    const char *tail = "/Contents/MacOS";
+    size_t tl = strlen(tail);
+    if (l <= tl || strcmp(out + l - tl, tail)) return false;
+    out[l - tl] = 0;
+    l = strlen(out);
+    return l > 4 && !strcmp(out + l - 4, ".app");
+}
+#endif
+
 static bool copy_installs(void) {
 #ifdef _WIN32
     char dir[1024], p[1100];
     if (!exe_dir(dir, sizeof dir)) return false;
     snprintf(p, sizeof p, "%s/primegen/primegen.exe", dir);  // (a release folder, not a build from source)
     return exists(p);
-#elif defined(__APPLE__) || defined(__ANDROID__)
+#elif defined(__APPLE__)
+    // (its folder writable - /Applications for an admin, or wherever it was put - and not a read-only copy: the dmg
+    // itself, or App Translocation's for an app still marked as downloaded)
+    char app[1024], dir[1100];
+    if (!app_bundle(app, sizeof app) || strstr(app, "/AppTranslocation/") || !strncmp(app, "/Volumes/", 9)) return false;
+    snprintf(dir, sizeof dir, "%s", app);
+    char *s = strrchr(dir, '/');
+    if (!s) return false;
+    *s = 0;
+    return access(dir, W_OK) == 0 && access(app, W_OK) == 0;
+#elif defined(__ANDROID__)
     return false;
 #else
     const char *ai = getenv("APPIMAGE");
@@ -204,6 +241,50 @@ static bool copy_installs(void) {
 }
 
 // ------------------------------------------------------------------ the check
+// The top-level objects of a JSON array, one at a time: [*b, *e) the next one from p on (strings and nesting
+// respected); false: no more
+static bool next_object(const char *p, const char **b, const char **e) {
+    while (*p && *p != '{') p++;
+    if (!*p) return false;
+    *b = p;
+    int depth = 0;
+    bool str = false;
+    for (; *p; p++) {
+        if (str) {
+            if (*p == '\\' && p[1]) p++;
+            else if (*p == '"') str = false;
+        } else if (*p == '"') str = true;
+        else if (*p == '{') depth++;
+        else if (*p == '}' && --depth == 0) { *e = p + 1; return true; }
+    }
+    return false;
+}
+// The release to offer from GitHub's release list: the non-draft one with the highest version (a copy, NULL: none -
+// or the answer isn't a list)
+static char *pick_release(const char *list) {
+    const char *p = list;
+    if (!strncmp(p, "\xEF\xBB\xBF", 3)) p += 3;  // (a UTF-8 byte order mark: a list saved by an editor, in tests)
+    while (*p == ' ' || *p == '\n' || *p == '\r' || *p == '\t') p++;
+    if (*p != '[') return NULL;
+    char *best = NULL;
+    int bv[3] = {-1, -1, -1};
+    for (const char *b, *e; next_object(p, &b, &e); p = e) {
+        char *o = malloc((size_t)(e - b) + 1);
+        if (!o) break;
+        memcpy(o, b, (size_t)(e - b));
+        o[e - b] = 0;
+        char tag[64] = "";
+        int v[3];
+        bool draft = strstr(o, "\"draft\": true") || strstr(o, "\"draft\":true");
+        json_str(o, "tag_name", tag, sizeof tag);
+        if (!draft && parse_version(tag, v) &&
+            (v[0] > bv[0] || (v[0] == bv[0] && (v[1] > bv[1] || (v[1] == bv[1] && v[2] > bv[2]))))) {
+            free(best), best = o, memcpy(bv, v, sizeof bv);
+        } else free(o);
+    }
+    return best;
+}
+
 static void *check_thread(void *arg) {
     (void)arg;
     char curl[512], out[1100], log[1100];
@@ -215,7 +296,7 @@ static void *check_thread(void *arg) {
     mkdir(dir, 0755);
     remove(out);
     const char *argv[] = {curl, "-fsSL", "--max-time", "20", "-H", "Accept: application/vnd.github+json",
-                          "-A", "bros35-updater", "-o", out, LATEST, NULL};
+                          "-A", "bros35-updater", "-o", out, releases_url(), NULL};
     PlatProc p = plat_spawn(argv, log, false);
     int r = p ? plat_proc_wait(p, true) : -1;
     size_t len = 0;
@@ -227,6 +308,10 @@ static void *check_thread(void *arg) {
         set_state(g_force_msg ? UPD_FAILED : UPD_NONE, m);
         return NULL;
     }
+    // the release with the highest version (drafts aren't listed to others, and are skipped anyway): its object cut
+    // out of the list (or the whole answer, when it's one release)
+    char *rel = pick_release(j);
+    if (rel) free(j), j = rel, len = strlen(j);
     UpdateInfo u;
     memset(&u, 0, sizeof u);
     json_str(j, "tag_name", u.tag, sizeof u.tag);
@@ -406,6 +491,49 @@ static void *install_thread(void *arg) {
         }
         if (!ok) remove(tmp);
     } else snprintf(why, sizeof why, "not an AppImage");
+#elif defined(__APPLE__)
+    char app[1024], dmg[1300], mnt[1300], fresh[1100], old[1100], log[1100];
+    if (app_bundle(app, sizeof app)) {
+        snprintf(dmg, sizeof dmg, "%s/cache/bros35-%s%s", rt_data_root(), u.tag, ASSET_END);
+        snprintf(mnt, sizeof mnt, "%s/cache/update-mount", rt_data_root());
+        snprintf(fresh, sizeof fresh, "%s.update", app);  // (beside it: the same volume, so a rename swaps them)
+        snprintf(old, sizeof old, "%s.old-update", app);
+        snprintf(log, sizeof log, "%s/cache/update.log", rt_data_root());
+        set_state(UPD_DOWNLOADING, "");
+        if (download(u.asset, dmg, u.size, why, sizeof why)) {
+            set_state(UPD_INSTALLING, "");
+            mkdir(mnt, 0755);
+            const char *at[] = {"/usr/bin/hdiutil", "attach", "-nobrowse", "-readonly", "-noautoopen", "-mountpoint", mnt,
+                                dmg, NULL};
+            PlatProc p = plat_spawn(at, log, true);
+            int r = p ? plat_proc_wait(p, true) : -1;
+            char src[1400], bin[1500];
+            snprintf(src, sizeof src, "%s/bros35.app", mnt);
+            snprintf(bin, sizeof bin, "%s/Contents/MacOS/bros35", src);
+            if (r != 0 || !exists(bin)) snprintf(why, sizeof why, "the download couldn't be opened (hdiutil %d)", r);
+            else {
+                plat_remove_tree(fresh);
+                const char *cp[] = {"/usr/bin/ditto", src, fresh, NULL};
+                p = plat_spawn(cp, log, true);
+                r = p ? plat_proc_wait(p, true) : -1;
+                if (r != 0) snprintf(why, sizeof why, "the new version couldn't be copied (ditto %d)", r);
+            }
+            const char *dt[] = {"/usr/bin/hdiutil", "detach", "-force", mnt, NULL};
+            p = plat_spawn(dt, log, true);
+            if (p) plat_proc_wait(p, true);
+            rmdir(mnt);
+            if (!why[0]) {  // the swap: this one aside, the new one in its place (and back, if that fails)
+                plat_remove_tree(old);
+                if (rename(app, old) != 0) snprintf(why, sizeof why, "bros35 couldn't be moved aside (%s)", strerror(errno));
+                else if (rename(fresh, app) != 0) {
+                    snprintf(why, sizeof why, "the new version couldn't be moved in (%s)", strerror(errno));
+                    rename(old, app);
+                } else ok = true;
+            }
+            if (!ok) plat_remove_tree(fresh);
+        }
+        remove(dmg);
+    } else snprintf(why, sizeof why, "where bros35 is isn't known");
 #else
     snprintf(why, sizeof why, "updates are downloaded from the release page here");
 #endif
@@ -431,7 +559,14 @@ void update_restart(void) {
     fflush(stderr);
 #ifdef _WIN32
     plat_exec(NULL);  // (the same command line: the exe that's there now)
-#elif !defined(__APPLE__) && !defined(__ANDROID__)
+#elif defined(__APPLE__)
+    char app[1024], bin[1100];
+    if (app_bundle(app, sizeof app)) {  // (the bundle's path now holds the new version)
+        snprintf(bin, sizeof bin, "%s/Contents/MacOS/bros35", app);
+        char *const argv[] = {bin, NULL};
+        plat_exec(argv);
+    }
+#elif !defined(__ANDROID__)
     const char *ai = getenv("APPIMAGE");
     if (ai && *ai) {
         char *const argv[] = {(char *)ai, NULL};
@@ -459,7 +594,14 @@ void update_cleanup(void) {
     char upd[1100];  // (an update cut short: its download, its unpacked files)
     snprintf(upd, sizeof upd, "%s/update", dir);
     if (exists(upd) && plat_remove_tree(upd)) fprintf(stderr, "[update] an unfinished update's files deleted\n");
-#elif !defined(__APPLE__) && !defined(__ANDROID__)
+#elif defined(__APPLE__)
+    char app[1024], p[1100];
+    if (!app_bundle(app, sizeof app)) return;
+    snprintf(p, sizeof p, "%s.old-update", app);  // (the version an update replaced)
+    if (exists(p) && plat_remove_tree(p)) fprintf(stderr, "[update] the previous version deleted\n");
+    snprintf(p, sizeof p, "%s.update", app);  // (an update cut short)
+    if (exists(p) && plat_remove_tree(p)) fprintf(stderr, "[update] an unfinished update's files deleted\n");
+#elif !defined(__ANDROID__)
     const char *ai = getenv("APPIMAGE");
     if (ai && *ai) {
         char tmp[1200];
