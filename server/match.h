@@ -47,11 +47,12 @@ typedef struct {  // a real player of the match
 typedef struct Ghost Ghost;  // a recorded run (ghosts.c)
 typedef struct {
     Ghost *g;
-    int offset;       // idle frames first
+    int late_ms;      // a copy's: its playback starts this much later (0: the run as it was)
     int chunk;        // the next input chunk to send
     uint64_t start;   // (mono_ms) when its first chunk's frames began
     int out_frame;    // a copy's own knockout, this many frames in (0: where its run ends)
     bool active, dead_sent;
+    bool changed;     // (a player's enemy went into its course: from there its replay may go another way)
 } GhostRun;
 typedef struct GhostRec GhostRec;  // a player's run being recorded
 
