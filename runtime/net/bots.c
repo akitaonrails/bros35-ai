@@ -40,6 +40,37 @@ static _Atomic uint64_t g_match_mgr;     // (the game's match manager, from a re
 static _Atomic uint64_t g_input_ms[35];  // (when each remote player last had input queued; mono_ms)
 static _Atomic uint64_t g_reported, g_report;  // (tile deaths: reported this match; still to send - bit i: player i)
 
+static uint64_t call_game(Cpu *c, uint64_t addr, uint64_t a0, uint64_t a1);
+// A Mario that died (+0x189, the high byte of its flags u16 at +0x188): bit 3 knocked out (the kill, 0x408a0 - also
+// what the game's own knockout does), bit 4 fallen below the screen (0x42050, from 0x38ad8). The game's own checks
+// take either as dead (the remote player's waiting check 0x4ca60, its step 0x4cb20).
+#define MARIO_DEAD 0x18
+// the players still in, as the game counts them (the match manager +0x12c: each Dead applied takes one off, 0x8e00;
+// below 2, the match is over and the one left wins), or -1
+static int players_left(uint64_t mgr) { return mgr >= GUEST_LO && mgr < GUEST_HI ? (int)LD32(mgr + 0x12c) : -1; }
+// A remote player whose Mario died plays its death on for about 2.6 s; then the game parks its course (+0xb4 set:
+// waiting for good - nothing queued applies after that, its input or its messages). A real player's own Dead is in
+// by then, on its death's frame. A bot replaying a recorded run whose Mario died in its tile gets its Dead from the
+// server only once a game has reported the death (the report goes with that game's next message: up to 2 s later
+// from a player who is out and watching), so that Dead can land in a parked queue - out on the server, still in
+// here, and a player still in can't win. -> true: a Dead waited in the queue and was applied, as the queue's step
+// (0x4cb70) applies a message (0x4cc80) and takes it out (freed: 0x4958d0; the rest move up).
+#define REMOTE_APPLY 0x4cc80
+#define REMOTE_EVENT_FREE 0x4958d0
+static bool parked_dead(Cpu *c, uint64_t self) {
+    for (uint64_t q = LD64(self + 0x210), end = LD64(self + 0x218); q && q < end; q += 8) {
+        uint64_t ev = LD64(q);
+        if (ev < GUEST_LO || ev >= GUEST_HI || LD8(ev) != 9) continue;  // (9: Dead)
+        call_game(c, MAIN_BASE + REMOTE_APPLY, self, ev);
+        end = LD64(self + 0x218);
+        for (uint64_t k = q; k + 8 < end; k += 8) ST64(k, LD64(k + 8));
+        ST64(self + 0x218, end - 8);
+        call_game(c, MAIN_BASE + REMOTE_EVENT_FREE, ev, 0);
+        return true;
+    }
+    return false;
+}
+
 // the player's KO count, as the game holds it (the match manager's player object +0x1e4: 0x700004bb00), or -1
 static int player_kos(void) {
     uint64_t mgr = g_match_mgr;
@@ -62,15 +93,16 @@ static void rt_remote_waiting(Cpu *c) {
     int id = LD8(self + 0x1f0);
     uint64_t mario = LD64(self + 0x28);
     if (id < 35 && mario >= GUEST_LO && mario < GUEST_HI) {
-        // its Mario died in its tile (Mario +0x189 bit 3, which the game's own knockout sets too) with its Dead not in
-        // (+0x158): a bot whose recorded run went another way here - the server knocks it out (its own Dead for a
-        // real player follows by itself, and the server takes this only for replaying bots)
-        if ((LD8(mario + 0x189) & 0x08) && !LD8(self + 0x158)) {
+        // its Mario died in its tile (MARIO_DEAD) with its Dead not in (+0x158): a bot whose recorded run went another
+        // way here - the server knocks it out (its own Dead for a real player follows by itself, and the server takes
+        // this only for replaying bots)
+        uint8_t how = LD8(mario + 0x189) & MARIO_DEAD;
+        if (how && !LD8(self + 0x158)) {
             uint64_t bit = 1ull << id;
             if (!(atomic_fetch_or(&g_reported, bit) & bit)) {
                 atomic_fetch_or(&g_report, bit);
-                LOG("[bots] player %d's Mario died in its tile, %u frames in, without its Dead: the server is told\n",
-                    id, LD32(self + 0x154));
+                LOG("[bots] player %d's Mario %s in its tile, %u frames in, without its Dead: the server is told\n", id,
+                    how & 0x08 ? "died" : "fell", LD32(self + 0x154));
             }
         }
         static int log = -1;  // (test: LARECOMP_GHOST_LOG=1 - each remote player's playback, every half second)
@@ -82,10 +114,17 @@ static void rt_remote_waiting(Cpu *c) {
                 LD8(mario + 0x189), (int)(c->x[0] & 1), LD8(self + 0x158));
         frame_was[id] = fr;
         static uint8_t dead_was[35], ko_was[35];
-        uint8_t dd = LD8(self + 0x158), ko = LD8(mario + 0x189) & 0x08;
+        uint8_t dd = LD8(self + 0x158), ko = how;
         if (log && (dd != dead_was[id] || ko != ko_was[id]))
             LOG("[ghosts] player %d frame %u: Dead taken %d, Mario knocked out %d\n", id, fr, dd, ko != 0);
         dead_was[id] = dd, ko_was[id] = ko;
+        // its Mario dead without its Dead, and its course parked: the Dead, if it came, applies now
+        if (ko && !dd && LD8(self + 0xb4) && parked_dead(c, self)) {
+            LOG("[bots] player %d's Dead came after its course stopped (%u frames in): applied now (%d players left)\n",
+                id, fr, players_left(LD64(self + 0x190)));
+            if (log) LOG("[ghosts] player %d frame %u: Dead taken %d, Mario knocked out 1\n", id, fr, LD8(self + 0x158));
+            dead_was[id] = LD8(self + 0x158);
+        }
     }
     if (!(c->x[0] & 1)) return;
     if (LD8(self + 0xb4)) return;  // (not playing yet)
@@ -124,8 +163,8 @@ static void rt_remote_waiting(Cpu *c) {
 // - rt_watch_choose: the pick prefers a player whose course is moving (its playback played a frame in the last
 //   1.5 s); none moving: the game's own pick;
 // - rt_spectate_frame: every frame, which courses move; a watched course that stood still for 3 s while another
-//   moves is left for that one; and a bot replaying a run whose playback stopped though input waits (its Mario fell
-//   in a pit, which isn't the knockout the tile check sees) is reported like a tile death.
+//   moves is left for that one; and a bot replaying a run whose playback stopped though input waits (the tile check
+//   sees knockouts and falls; this catches whatever else parks a course) is reported like a tile death.
 // The server (server/match.c) also starts a recorded run on a watched bot that has none, when the match has runs.
 #define REMOTE_VTABLE 0xd8de68
 #define WATCH_SET 0x8120  // (manager, slot): watch that player
@@ -146,9 +185,10 @@ static int queued_input(uint64_t p) {  // input chunks waiting in a remote playe
     }
     return n;
 }
-// a game function called from a patch: arguments in, x0 back; every register as it was afterwards
+// a game function called from a patch: arguments in, x0 back; every register as it was afterwards (one call may
+// lead to another: a knockout applied can have the game pick whom to watch, rt_watch_choose)
 static uint64_t call_game(Cpu *c, uint64_t addr, uint64_t a0, uint64_t a1) {
-    static Cpu save;  // (the game's match thread only)
+    Cpu save;
     memcpy(&save, c, sizeof save);
     c->x[0] = a0, c->x[1] = a1;
     guest_call(c, addr);
@@ -238,7 +278,7 @@ void rt_spectate_frame(Cpu *c) {  // (tools/patches.py: 0x7760's entry, every fr
             uint64_t bit = 1ull << id;
             if (!(atomic_fetch_or(&g_reported, bit) & bit)) {
                 atomic_fetch_or(&g_report, bit);
-                LOG("[bots] player %d's playback stopped at frame %u with input waiting (a fall?): the server is told\n",
+                LOG("[bots] player %d's playback stopped at frame %u with input waiting: the server is told\n",
                     id, fr);
             }
         }
@@ -258,8 +298,9 @@ void rt_spectate_frame(Cpu *c) {  // (tools/patches.py: 0x7760's entry, every fr
             else still++;
         }
         extern bool game_in_play(void);  // (runtime/hle/game.c)
-        LOG("[bots] the other players' courses: %d moving, %d standing still, %d out; the player is %s\n", mov, still,
-            out, game_in_play() ? "playing" : LD32(mgr + 0x2a8) == 10 ? "watching" : "out or between courses");
+        LOG("[bots] the other players' courses: %d moving, %d standing still, %d out; the player is %s; %d players "
+            "left\n", mov, still, out, game_in_play() ? "playing" : LD32(mgr + 0x2a8) == 10 ? "watching" :
+            "out or between courses", players_left(mgr));
     }
     // Watching (state 10): the watched player out for 1.5 s (the game moves on only once its playback has nothing
     // queued - a run's last input chunk can stay behind its knockout for good), or its course standing still for 3 s
