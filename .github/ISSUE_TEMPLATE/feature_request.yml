@@ -26,4 +26,4 @@ body:
     attributes:
       label: bros35 version
       description: Shown at the bottom of the start screen.
-      placeholder: "v1.0.1"
+      placeholder: "v1.0.2"

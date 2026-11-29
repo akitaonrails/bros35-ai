@@ -76,7 +76,7 @@ Discord or anywhere else - with its **Bug report** or **Feature request** form. 
   - macOS: `~/Library/Application Support/io.github.bros35/logs`
   - Linux and Steam Deck: `~/.local/share/bros35/logs`
   - Android: `Android/data/io.github.bros35/files/logs` on the phone's storage
-- The version (bottom of the start screen, such as `v1.0.0`).
+- The version (bottom of the start screen, such as `v1.0.2`).
 - What happened, and where: a battle (on a server or against bots), Course Practice (which course), a menu.
 - How to make it happen again, if you know.
 - Your setup: the controller (and whether you started bros35 from Steam), the display and its aspect ratio, your CPU
@@ -165,7 +165,7 @@ Discord or anywhere else - with its **Bug report** or **Feature request** form. 
 
 ### Windows
 
-1. Download `bros35-v1.0.0-windows.zip` from [Releases](https://github.com/gminustwo/bros35/releases) and extract it
+1. Download `bros35-v1.0.2-windows.zip` from [Releases](https://github.com/gminustwo/bros35/releases) and extract it
    somewhere you can write to (Documents or a games folder - not Program Files).
 2. Run `bros35.exe`. On the start screen, choose your **game files folder** (the one holding `exefs` and `romfs`) or
    your **.nup package**, then **Set up**. It copies what it needs and recompiles the game on your PC: once, and it
@@ -174,7 +174,7 @@ Discord or anywhere else - with its **Bug report** or **Feature request** form. 
 
 ### macOS (Apple Silicon)
 
-1. Download `bros35-v1.0.0-macOS.dmg` from [Releases](https://github.com/gminustwo/bros35/releases), open it and drag
+1. Download `bros35-v1.0.2-macOS.dmg` from [Releases](https://github.com/gminustwo/bros35/releases), open it and drag
    **bros35** onto **Applications**.
 2. bros35 isn't notarized by Apple, so macOS won't open it as downloaded. Open Terminal once and run:
 
@@ -191,7 +191,7 @@ MoltenVK compiles its shader for Metal, which can show as a brief hitch.
 
 ### Linux
 
-1. Download `bros35-v1.0.0-linux-x86_64.AppImage` from [Releases](https://github.com/gminustwo/bros35/releases) and
+1. Download `bros35-v1.0.2-linux-x86_64.AppImage` from [Releases](https://github.com/gminustwo/bros35/releases) and
    make it executable (`chmod +x`, or in your file manager: Properties -> Permissions -> executable).
 2. Run it, choose your game files and **Set up**, then **Play**.
 
