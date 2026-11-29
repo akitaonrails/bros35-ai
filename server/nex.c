@@ -560,6 +560,12 @@ void *nex_conn_thread(void *arg) {
     }
     uint8_t *frag = NULL;
     size_t frag_len = 0;
+    // (the game's last reliable data packet handled: one it sends again - our acknowledgement came late or not at
+    // all - is acknowledged once more but not handled twice. A resent AutoMatchmake put a game in its lobby twice, and
+    // its match was over before its players came: online error 2623-1011, 2026-11-28)
+    bool have_seq = false;
+    uint16_t last_seq = 0;
+    unsigned resent = 0;
     const uint8_t *msg;
     size_t len;
     while (conn_recv(c->c, &msg, &len)) {
@@ -571,6 +577,7 @@ void *nex_conn_thread(void *arg) {
             if (p.flags & PRUDP_ACK || p.flags & PRUDP_MULTI_ACK) continue;  // (the game's acknowledgements)
             switch (p.type) {
             case PRUDP_SYN: {  // -> SYN/ACK: its supported functions back, and a connection signature
+                have_seq = false;
                 uint8_t opts[24];
                 size_t ol = 0, fl = 0;
                 const uint8_t *f = prudp_option(&p, 0, &fl);
@@ -585,6 +592,7 @@ void *nex_conn_thread(void *arg) {
                 break;
             }
             case PRUDP_CONNECT: {
+                have_seq = false;
                 uint8_t opts[6];
                 size_t fl = 0;
                 const uint8_t *f = prudp_option(&p, 0, &fl);
@@ -596,6 +604,15 @@ void *nex_conn_thread(void *arg) {
             }
             case PRUDP_DATA:
                 if (p.flags & PRUDP_NEED_ACK) prudp_send(c, PRUDP_DATA, PRUDP_ACK, p.seq, p.fragment, NULL, 0, NULL, 0);
+                if (p.flags & PRUDP_RELIABLE) {
+                    if (have_seq && (int16_t)(p.seq - last_seq) <= 0) {
+                        if (++resent <= 3)
+                            LOG("[nex] %s: player %llx's game sent packet %u again: acknowledged, not handled twice%s\n",
+                                c->ip, (unsigned long long)c->pid, p.seq, resent == 3 ? " (no more of these lines)" : "");
+                        break;
+                    }
+                    have_seq = true, last_seq = p.seq;
+                }
                 if (frag_len + p.payload_len > FRAG_MAX) { frag_len = 0; break; }
                 frag = realloc(frag, frag_len + p.payload_len + 1);
                 memcpy(frag + frag_len, p.payload, p.payload_len);
@@ -612,6 +629,7 @@ void *nex_conn_thread(void *arg) {
         }
     }
     free(frag);
+    if (resent > 3) LOG("[nex] %s: player %llx's game sent %u packets again in all\n", c->ip, (unsigned long long)c->pid, resent);
     if (c->gid) lobby_leave(c, true);  // (still waiting in a lobby: it's gone)
     conn_end(c->c);
     nex_unref(c);

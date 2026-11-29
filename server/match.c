@@ -412,8 +412,11 @@ void match_tick_all(void) {
         Match *m = *pp;
         pthread_mutex_lock(&m->lk);
         uint64_t age = now - m->created_ms;
-        for (int k = 0; k < m->n; k++)  // (a player that never reached the relay)
-            if (!m->h[k].left && !m->h[k].node && age > 30000) {
+        // (a player that never reached the relay: games come 11-16 s after their lobby closes, but games that heard of
+        // one player twice came only after 34 s, past the 30 s this was - 2026-11-28. The ones that came don't wait
+        // that long for the others: they start after 20 s.)
+        for (int k = 0; k < m->n; k++)
+            if (!m->h[k].left && !m->h[k].node && age > 60000) {
                 LOG("[match %u] player %llx never reached the relay\n", m->gid, (unsigned long long)m->h[k].pid);
                 m->h[k].left = true;
             }
