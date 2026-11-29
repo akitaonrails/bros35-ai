@@ -136,15 +136,29 @@ matchmaking, then eagle (WebSocket, bit-packed packets) for the match. The serve
   any course with a run that lasts (30 s or more), each as likely - so every bot has a run to replay (none: any
   course with runs). Its courses are its longest run's, so that run holds all the way.
   Up to 12 of its runs each play once as they were (the 8 longest, then others), and the other bots replay copies of
-  the ones that last (30 s or more, and 40% of the longest), likelier the longer, starting a moment later so they part
-  ways. Each copy goes out somewhere along its run (after 25 s and a third of it), so the match thins out over its
-  length; a run that ends with its bot still in has it go out a moment later rather than stand still. A run's last input
+  the ones that last (30 s or more, and 40% of the longest), likelier the longer. A copy is the same run frame for
+  frame, started 0.25 - 4 s later in time: a game plays another player's course only as that player's input comes in,
+  so the course waits for it. (Until 2026-11-29 a copy started with 15 - 240 idle frames instead: its Mario stood while
+  the course's enemies came on, his recorded jumps then missed them, and nearly every copy died in its tile within
+  seconds of the start - most of a match out at once.) Each copy goes out somewhere along its run (after 25 s and a
+  third of it), so the match thins out over its length; a run that ends with its bot still in has it go out a moment
+  later rather than stand still. A run's last input
   is sent as a full 30 frames (idle past its end): a game takes a player's knockout only once its playback is past
   that frame, and a run ends right on it - a bot whose replay hadn't died there stood frozen in the games while the
-  server had it out (issue #2). A copy, or a
-  run past its first course, can die somewhere the recording didn't: only the games see that, in the bot's tile. A
+  server had it out (issue #2). A run past its first course, or one a player's enemy reached, can die somewhere the
+  recording didn't: only the games see that, in the bot's tile. A
   run's target changes happen where the player's did, with the same targeting mode (0 random, 1 attackers - the
   players and bots that target it, 2 to 4 others: whom is chosen again in this match).
+- **Runs that break:** a course's random parts (7-3's flying Cheep Cheeps, 4-1's Lakitu, 2-1, 2-2) go by the dice of
+  the game that replays a run, not as they went for its player. They go the same way in every game and match, so
+  every bot replaying that run - as it was or a copy - dies in its tile at the same frame (seen on 7-3: frames 312 and
+  465, two matches in a row). The server learns that frame from the games' tile-death reports (only from a bot no
+  player's enemy reached) and keeps it in `breaks.txt` beside the runs: the run then counts only that long - for the
+  match's course, which runs it uses and which it copies (copies go out before it) - and a run that breaks within
+  10 s isn't replayed again (nor sent in `GET /runs`). Two kinds (`<run> <own> <other>`): seen with the run on its own
+  courses (or within 10 s: no course is over that soon) counts everywhere; seen with a match's other courses counts
+  only there, since past its first course such a run goes another way. A run seen alive 7 s past its frame is taken
+  off the list.
 - **Habits** (`server/habits.c`): every real player's run, however short, leaves a line in `habits.txt`: how long it
   lasted, its enemies sent (by kind), its first, its target changes (by mode), the enemies it received, its items,
   how it went out. A bot without a run plays by one real player's line, picked at random: enemies as often as that
@@ -213,6 +227,12 @@ and name card aren't kept - it still sees the ranking.
 ## Status
 
 Verified on this PC with hidden game copies (2026-11-21), in scratch folders with a scratch runs folder:
+
+- **Copies no longer die at the start (2026-11-29),** with the cloud's runs one course at a time: on 8-1, 18 of 22
+  copies had died in their tiles within 7 s (idle frames first); started later in time instead, none did, and each
+  went out at its planned point. 3-2, 3-4 and 5-4: no early tile deaths. 7-3, 4-1, 2-2, 2-1 and 1-2 have runs that
+  break on their own (frames 95 - 1341): every bot on such a run died at the same frame, match after match; the
+  server learned two 7-3 breaks in one match and left those runs out of the next.
 
 - **The game's own bot match on the core:** login, lobby, the server-hosted start, a knockout credited to the player
   (the game's own KO count went to 1), the player's run kept (1014 frames). The next match started on that run's

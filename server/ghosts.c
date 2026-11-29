@@ -6,8 +6,11 @@
 // <hex>" a line), and a match mostly starts on a course there are runs of: bots replay them. A run holds for the
 // first course, the same start for everyone; past it, a run made with other courses goes another way and its Mario
 // soon dies - the players' games see that in its tile and say so (RPC_TILE_DEATH), and the bot is out there, as a
-// player would be. A run used by more than one bot starts a moment later in the others (idle frames first), so the
-// enemies and platforms meet it at other times and the copies part ways.
+// player would be. A run used by more than one bot starts a moment later in the others - later in time, frame for
+// frame the same run: a game plays another player's course only as that player's input comes in, so the course waits
+// for it. (Until 2026-11-29 a copy began with idle frames instead: its Mario stood while the course's enemies came
+// on and its Cheep Cheeps and lifts went their way, his recorded jumps then missed them, and nearly every copy died in
+// its tile in its first few seconds - most of a match out at once, on any course with enemies near its start.)
 // Since 2026-11-28 every bot of a match replays a run whenever there are any (before, a match used runs only now and
 // then - 25% + 10% a course, 80% at most - and gave them to a few bots: the other tiles stood still, and a player saw
 // the bots move in one match and not in the next). The match starts on a course with runs, likelier one whose runs
@@ -32,11 +35,14 @@
 
 typedef struct { uint32_t frame; uint8_t rpc, n; uint8_t p[32]; } GhostEv;
 struct Ghost {
+    char name[128];  // its file's
     uint8_t courses[35];
     uint8_t *in;   // the run's input: a 6-bit value a frame
     int nin;
     GhostEv *ev;   // its other messages, at the frames they happened
     int nev;
+    int brk_own, brk_other;  // where its replay breaks (see "where runs break"; 0: it holds)
+    bool same;     // (this match: made with the match's courses - it holds past the first)
 };
 struct GhostRec {
     FILE *f;
@@ -77,6 +83,129 @@ static int msg_bits(int rpc) {
     case RPC_TARGET: return 7 + 8 + 35 + 5;  // (its moment and targeting mode: whom is chosen again, bots.c)
     default: return 0;  // (ChangeWatch: it named that match's players)
     }
+}
+
+// ---------------------------------------------------------------- where runs break
+// A run replays frame for frame, but for a course's random parts (7-3's flying Cheep Cheeps, 4-1's Lakitu): those go
+// by the dice of the game that replays it, not as they went for the player who made it - the same way for every bot
+// that replays that run, in every match. Where one went otherwise, the replayed Mario may die in his tile: the run
+// breaks there, for every bot replaying it at once. The players' games say so (a tile death of a bot no player's
+// enemy reached), and the server keeps that frame (g_cfg.ghost_dir/breaks.txt, "<run's file> <own> <other>"): such a
+// run counts only that long - for the course choice, which runs a match uses and which it copies (copies go out
+// before it) - and one that breaks within GHOST_MIN_FRAMES isn't replayed. (On 7-3 every long run broke 5 - 8 s in:
+// matches there lost nearly every bot at once.) Two kinds: "own", seen with the run on its own courses (or within
+// GHOST_MIN_FRAMES: no course is over that soon), and "other", seen with the match's other courses - past its first
+// course such a run goes another way, so that one counts only in matches on other courses. A run seen going well past
+// its frame is taken off again.
+typedef struct { char name[128]; int own, other; } RunBreak;
+static RunBreak *g_breaks;
+static int g_nbreaks, g_breaks_cap;
+static bool g_breaks_read;
+static pthread_mutex_t g_breaks_lk = PTHREAD_MUTEX_INITIALIZER;
+
+static const char *base_name(const char *path) {
+    const char *s = path;
+    for (const char *p = path; *p; p++)
+        if (*p == '/' || *p == '\\') s = p + 1;
+    return s;
+}
+static void copy_name(char *out, size_t n, const char *name) {  // (run names are under 128: is_run)
+    size_t l = strlen(name);
+    if (l >= n) l = n - 1;
+    memcpy(out, name, l);
+    out[l] = 0;
+}
+static void breaks_path(char *out, size_t n) { snprintf(out, n, "%s/breaks.txt", g_cfg.ghost_dir); }
+
+static RunBreak *breaks_add_locked(const char *name) {
+    if (g_nbreaks == g_breaks_cap) {
+        int cap = g_breaks_cap ? g_breaks_cap * 2 : 64;
+        RunBreak *more = realloc(g_breaks, sizeof *g_breaks * (size_t)cap);
+        if (!more) return NULL;
+        g_breaks = more, g_breaks_cap = cap;
+    }
+    RunBreak *b = &g_breaks[g_nbreaks++];
+    copy_name(b->name, sizeof b->name, name);
+    b->own = b->other = 0;
+    return b;
+}
+static void breaks_read_locked(void) {
+    if (g_breaks_read || !g_cfg.ghost_dir[0]) return;
+    g_breaks_read = true;
+    char path[800], line[256], name[128];
+    breaks_path(path, sizeof path);
+    FILE *f = fopen(path, "r");
+    if (!f) return;
+    while (fgets(line, sizeof line, f)) {
+        int own = 0, other = 0;
+        if (sscanf(line, "%127s %d %d", name, &own, &other) < 2 || own < 0 || other < 0 || (!own && !other)) continue;
+        RunBreak *b = breaks_add_locked(name);
+        if (!b) break;
+        b->own = own, b->other = other;
+    }
+    fclose(f);
+}
+// (the runs still kept only: a run pruned or gone takes its line with it)
+static void breaks_save_locked(void) {
+    char path[800], tmp[820], run[900];
+    breaks_path(path, sizeof path);
+    snprintf(tmp, sizeof tmp, "%s.tmp", path);
+    FILE *f = fopen(tmp, "w");
+    if (!f) return;
+    for (int i = 0; i < g_nbreaks; i++) {
+        struct stat st;
+        snprintf(run, sizeof run, "%s/%s", g_cfg.ghost_dir, g_breaks[i].name);
+        bool kept = !stat(run, &st);
+        if (!kept && g_cfg.shared_dir[0]) {
+            snprintf(run, sizeof run, "%s/%s", g_cfg.shared_dir, g_breaks[i].name);
+            kept = !stat(run, &st);
+        }
+        if (kept) fprintf(f, "%s %d %d\n", g_breaks[i].name, g_breaks[i].own, g_breaks[i].other);
+    }
+    bool ok = !ferror(f);
+    if (fclose(f) || !ok) { remove(tmp); return; }
+    remove(path);
+    rename(tmp, path);
+}
+static void run_breaks(const char *name, int *own, int *other) {
+    pthread_mutex_lock(&g_breaks_lk);
+    breaks_read_locked();
+    *own = *other = 0;
+    for (int i = 0; i < g_nbreaks; i++)
+        if (!strcmp(g_breaks[i].name, name)) { *own = g_breaks[i].own, *other = g_breaks[i].other; break; }
+    pthread_mutex_unlock(&g_breaks_lk);
+}
+// frame > 0: the run broke there (the earliest seen is kept); 0: it went on past where it was said to break. own: on
+// its own courses
+static void run_breaks_at(const char *name, bool own, int frame) {
+    if (!g_cfg.ghost_dir[0] || !name[0]) return;
+    pthread_mutex_lock(&g_breaks_lk);
+    breaks_read_locked();
+    int i = 0;
+    while (i < g_nbreaks && strcmp(g_breaks[i].name, name)) i++;
+    RunBreak *b = i < g_nbreaks ? &g_breaks[i] : frame ? breaks_add_locked(name) : NULL;
+    bool changed = false;
+    if (b) {
+        int *at = own ? &b->own : &b->other;
+        if (!frame ? *at != 0 : !*at || frame < *at) *at = frame, changed = true;
+        if (!b->own && !b->other) g_breaks[i] = g_breaks[--g_nbreaks];  // (i: it was there - a new one has a frame)
+    }
+    if (changed) {
+        make_dir(g_cfg.ghost_dir);
+        breaks_save_locked();
+    }
+    pthread_mutex_unlock(&g_breaks_lk);
+}
+// where a run breaks when replayed in this match (0: it holds)
+static int run_brk(const Ghost *g) {
+    int b = g->brk_own;
+    if (!g->same && g->brk_other && (!b || g->brk_other < b)) b = g->brk_other;
+    return b;
+}
+// how long a run holds when replayed in this match, in frames
+static int run_holds(const Ghost *g) {
+    int b = run_brk(g);
+    return b && b < g->nin ? b : g->nin;
 }
 
 // ---------------------------------------------------------------- the runs kept
@@ -137,6 +266,8 @@ static Ghost *ghost_load(const char *path) {
         ghost_free(g);
         return NULL;
     }
+    copy_name(g->name, sizeof g->name, base_name(path));
+    run_breaks(g->name, &g->brk_own, &g->brk_other);
     return g;
 }
 
@@ -161,12 +292,15 @@ static bool is_run(const char *name) {
     return len >= 7 && len < 128 && !strcmp(name + len - 6, ".ghost");
 }
 
-typedef struct { char path[800]; uint8_t courses[35]; long size; bool shared; } GhostEntry;
+// (lasts: the size of the part that holds when replayed - all of it, unless the run breaks)
+typedef struct { char path[800]; uint8_t courses[35]; long size, lasts; bool shared; } GhostEntry;
 
-// the runs on disk: this server's own, then (shared) a server's (a game's own server)
-static int list_runs(GhostEntry **out, bool shared) {
+// the runs on disk: this server's own, then (shared) a server's (a game's own server); with broken, not those whose
+// replay breaks within GHOST_MIN_FRAMES (counted there)
+static int list_runs(GhostEntry **out, bool shared, int *broken) {
     int n = 0, cap = 0;
     *out = NULL;
+    if (broken) *broken = 0;
     const char *dirs[2] = {g_cfg.ghost_dir, g_cfg.shared_dir};
     for (int k = 0; k < (shared ? 2 : 1); k++) {
         DIR *d = dirs[k][0] ? opendir(dirs[k]) : NULL;
@@ -179,6 +313,12 @@ static int list_runs(GhostEntry **out, bool shared) {
             uint8_t c[35];
             struct stat st;
             if (!ghost_courses(path, c) || stat(path, &st)) continue;
+            int brk, other;  // (the course choice: a run holds as long as on its own courses)
+            run_breaks(de->d_name, &brk, &other);
+            if (broken && brk && brk < GHOST_MIN_FRAMES) {
+                ++*broken;
+                continue;
+            }
             if (n == cap) {
                 GhostEntry *more = realloc(*out, sizeof **out * (size_t)(cap = cap ? cap * 2 : 64));
                 if (!more) break;
@@ -187,6 +327,9 @@ static int list_runs(GhostEntry **out, bool shared) {
             snprintf((*out)[n].path, sizeof (*out)[n].path, "%s", path);
             memcpy((*out)[n].courses, c, 35);
             (*out)[n].size = (long)st.st_size;
+            // (~130 bytes a second: RUN_LASTS_BYTES)
+            long upto = (long)brk * 130 / 60;
+            (*out)[n].lasts = brk && upto < (*out)[n].size ? upto : (*out)[n].size;
             (*out)[n].shared = k == 1;
             n++;
         }
@@ -246,12 +389,12 @@ GhostPlan *ghosts_prepare(int bots) {
     habits_init();
     if ((!g_cfg.ghost_dir[0] && !g_cfg.shared_dir[0]) || bots <= 0) return NULL;
     GhostEntry *all;
-    int n = list_runs(&all, true), count[32] = {0}, courses = 0, shared = 0;
+    int broken, n = list_runs(&all, true, &broken), count[32] = {0}, courses = 0, shared = 0;
     long longest[32] = {0};
     for (int i = 0; i < n; i++) {
         int c = all[i].courses[0];
         if (!count[c]++) courses++;
-        if (all[i].size > longest[c]) longest[c] = all[i].size;
+        if (all[i].lasts > longest[c]) longest[c] = all[i].lasts;
         shared += all[i].shared;
     }
     int percent = g_cfg.ghost_percent >= 0 ? g_cfg.ghost_percent : 100;
@@ -281,7 +424,7 @@ GhostPlan *ghosts_prepare(int bots) {
     for (int i = 0; i < n && ni < 512; i++)
         if (all[i].courses[0] == gp->first) idx[ni++] = i;
     for (int i = 1; i < ni; i++)  // (longest first)
-        for (int j = i; j > 0 && all[idx[j]].size > all[idx[j - 1]].size; j--) { int t = idx[j]; idx[j] = idx[j - 1]; idx[j - 1] = t; }
+        for (int j = i; j > 0 && all[idx[j]].lasts > all[idx[j - 1]].lasts; j--) { int t = idx[j]; idx[j] = idx[j - 1]; idx[j - 1] = t; }
     for (int i = ni - 1; i > 8; i--) {
         int j = 8 + (int)(rnd() % (uint32_t)(i - 7)), t = idx[i];
         idx[i] = idx[j], idx[j] = t;
@@ -291,16 +434,17 @@ GhostPlan *ghosts_prepare(int bots) {
         return NULL;
     }
     memcpy(gp->lead, all[idx[0]].courses, 35);
-    long lead_size = all[idx[0]].size;
+    long lead_size = all[idx[0]].lasts;
     for (int k = 0; k < ni && gp->n < 12 && gp->n < bots; k++) {
         Ghost *g = ghost_load(all[idx[k]].path);
         if (!g) continue;
-        gp->same[gp->n] = !memcmp(all[idx[k]].courses, gp->lead, 35);
+        gp->same[gp->n] = g->same = !memcmp(all[idx[k]].courses, gp->lead, 35);
         gp->shared += all[idx[k]].shared;
         gp->g[gp->n++] = g;
     }
-    LOG("[ghosts] %d recorded runs of %d courses (%d from a bros35 server); this match starts on %d-%d, which has %d "
-        "(the longest ~%ld s)\n", n, courses, shared, gp->first / 4 + 1, gp->first % 4 + 1, ni, lead_size / 140);
+    LOG("[ghosts] %d recorded runs of %d courses (%d from a bros35 server; %d more break at once when replayed); this "
+        "match starts on %d-%d, which has %d (the longest holds ~%ld s)\n", n, courses, shared, broken,
+        gp->first / 4 + 1, gp->first % 4 + 1, ni, lead_size / 130);
     free(all);
     if (!gp->n) free(gp), gp = NULL;
     return gp;
@@ -323,15 +467,16 @@ void ghosts_apply(Match *m, GhostPlan *gp) {
     for (int k = 0; k < gp->n; k++) m->ghosts[m->nghosts++] = gp->g[k];
     // each run once as it was, then copies for the other bots of the runs that last (30 s or more, and at least 40%
     // of the longest: copies of a run that ends within seconds would empty the match as soon) - likelier the longer
-    // the run, twice as likely when it holds past the first course - each starting a moment later, and going out
-    // somewhere along it
+    // the run, twice as likely when it holds past the first course - each starting a moment later (0.25 - 4 s), and
+    // going out somewhere along it (a run that breaks: before it does - see "where runs break")
     int used = 0, copies = 0, wt[34], total = 0, longest = 0;
     for (int k = 0; k < gp->n; k++)
-        if (gp->g[k]->nin > longest) longest = gp->g[k]->nin;
+        if (run_holds(gp->g[k]) > longest) longest = run_holds(gp->g[k]);
     int lasts = longest * 4 / 10 > 1800 ? longest * 4 / 10 : 1800;
     if (lasts > longest) lasts = longest;
     for (int k = 0; k < gp->n; k++) {
-        wt[k] = gp->g[k]->nin >= lasts ? gp->g[k]->nin / 60 * (gp->same[k] ? 2 : 1) + 1 : 0;
+        int holds = run_holds(gp->g[k]);
+        wt[k] = holds >= lasts ? holds / 60 * (gp->same[k] ? 2 : 1) + 1 : 0;
         total += wt[k];
     }
     for (int k = 0; k < gp->n && used < nb; k++) {
@@ -342,15 +487,33 @@ void ghosts_apply(Match *m, GhostPlan *gp) {
     while (used < nb && total > 0) {
         int r = (int)(rnd() % (uint32_t)total), k = 0;
         while (k < gp->n - 1 && (!wt[k] || (r -= wt[k]) >= 0)) k++;
-        int b = bots[used++], len = gp->g[k]->nin, offset = rnd_in(15, 240);
+        int b = bots[used++], len = run_holds(gp->g[k]);
         int lo = len * 35 / 100 > 1500 ? len * 35 / 100 : 1500;  // (not before 25 s, nor in a run's first third)
-        m->run[b] = (GhostRun){.g = gp->g[k], .offset = offset, .active = true,
-                               .out_frame = len > lo ? offset + rnd_in(lo, len) : 0};
+        m->run[b] = (GhostRun){.g = gp->g[k], .late_ms = rnd_in(250, 4000), .active = true,
+                               .out_frame = len > lo ? rnd_in(lo, len) : 0};
         m->scripted[b] = true;
         copies++;
     }
     LOG("[match %u] all %d bots replay recorded runs of %d-%d: %d runs as they were (%d of them a server's), %d copies\n",
         m->gid, used, gp->first / 4 + 1, gp->first % 4 + 1, gp->n, gp->shared, copies);
+    // (which bot replays which run - "bot:run", a copy's later start "+ms", its own knockout "/frame" - so a tile
+    // death in the log says whose run it was)
+    char list[1600];
+    int at = 0;
+    for (int i = 0; i < 35 && at < (int)sizeof list - 24; i++) {
+        const GhostRun *r = &m->run[i];
+        if (!r->g) continue;
+        int k = 0;
+        while (k < gp->n - 1 && gp->g[k] != r->g) k++;
+        at += snprintf(list + at, sizeof list - (size_t)at, " %d:%d", i, k);
+        if (r->late_ms) at += snprintf(list + at, sizeof list - (size_t)at, "+%dms", r->late_ms);
+        if (r->out_frame) at += snprintf(list + at, sizeof list - (size_t)at, "/%d", r->out_frame);
+    }
+    LOG("[match %u] bot:run%s\n", m->gid, list);
+    at = 0;
+    for (int k = 0; k < gp->n && at < (int)sizeof list - 140; k++)
+        at += snprintf(list + at, sizeof list - (size_t)at, " %d=%s", k, gp->g[k]->name);
+    LOG("[match %u] its runs:%s\n", m->gid, list);
     free(gp);
 }
 
@@ -358,7 +521,7 @@ void ghosts_apply(Match *m, GhostPlan *gp) {
 static void send_chunk(Match *m, int b, uint64_t now, int keep) {
     GhostRun *r = &m->run[b];
     const Ghost *g = r->g;
-    int total = r->offset + g->nin, from = r->chunk * 30;
+    int total = g->nin, from = r->chunk * 30;
     if (from >= total) {
         // (the run is over with the bot still in - its player won, or left: it stands there, so it goes out in a
         // moment rather than stand still for the match's pace)
@@ -375,7 +538,7 @@ static void send_chunk(Match *m, int b, uint64_t now, int keep) {
     bool planned = r->out_frame && from >= r->out_frame && !r->dead_sent && m->alive[b] && m->bots_left > keep;
     for (int i = 0; i < g->nev; i++) {
         const GhostEv *e = &g->ev[i];
-        int at = (int)e->frame + r->offset;
+        int at = (int)e->frame;
         if (at < from || (at >= from + 30 && !last)) continue;
         uint8_t p[32];
         memcpy(p, e->p, e->n);
@@ -395,9 +558,10 @@ static void send_chunk(Match *m, int b, uint64_t now, int keep) {
             if (from_id == b || from_id >= 35) setb(p, 7, 7, (uint64_t)((b + 1) % 35));
         }
         if (e->rpc == RPC_DEAD) {
-            // (only the run as it was, and not the match's last one: in a copy that started later the game decides -
-            // its Mario may die elsewhere or not at all - and the players' games say where it does)
-            if (r->offset || r->dead_sent || planned || !m->alive[b] || m->bots_left <= keep) continue;
+            // (not the match's last one, nor after a copy's own knockout; a copy plays the run frame for frame, so its
+            // Mario dies here as the run's did - unless an enemy a player sent it changed that, and then the players'
+            // games say where it does)
+            if (r->dead_sent || planned || !m->alive[b] || m->bots_left <= keep) continue;
             out_killer = bots_credit(m, b, now);
             setb(p, 7, 7, (uint64_t)out_killer);
             r->dead_sent = true;
@@ -415,6 +579,7 @@ static void send_chunk(Match *m, int b, uint64_t now, int keep) {
         bw_free(&w);
         m->pop_kind[b] = 0;
         m->pops_sent++;
+        r->changed = true;
     }
     if (planned) {
         out_killer = bots_killer(m, b, now);
@@ -436,21 +601,22 @@ static void send_chunk(Match *m, int b, uint64_t now, int keep) {
     // the bot stood there alive for good while the server had it out - frozen tiles, no winner; issue #2)
     int sent = last ? 30 : count;
     bw_put(&w, (uint64_t)sent, 5);
-    for (int f = from; f < from + sent; f++) bw_put(&w, f < r->offset || f >= total ? 0 : g->in[f - r->offset], 6);
+    for (int f = from; f < from + sent; f++) bw_put(&w, f >= total ? 0 : g->in[f], 6);
     match_send(m, -1, m->p[b].node, RPC_INPUT, &w);
     bw_free(&w);
     r->chunk++;
     if (out_killer >= 0) {
         r->active = false;  // (the rest after its knockout isn't played)
         LOG("[match %u] bot %d is out %s (%d frames in)\n", m->gid, b, planned ? "partway through its copy of a run"
-            : "where its run ended", from + count - r->offset);
+            : "where its run ended", from + count);
         bots_knocked_out(m, b, out_killer, now, true);
     }
 }
 
 void ghosts_go(Match *m, uint64_t go) {
     for (int b = 0; b < 35; b++)
-        if (m->run[b].active) m->run[b].start = go + (uint64_t)rnd_in(0, 300), m->tile_dead[b] = false;
+        if (m->run[b].active)
+            m->run[b].start = go + (uint64_t)rnd_in(0, 300) + (uint64_t)m->run[b].late_ms, m->tile_dead[b] = false;
     if (!g_cfg.ghost_dir[0]) return;
     make_dir(g_cfg.ghost_dir);
     time_t t = time(NULL);
@@ -480,20 +646,54 @@ void ghosts_go(Match *m, uint64_t go) {
     }
 }
 
+// (a player's game is there to see the bots' tiles: each says when a bot's Mario dies in its tile)
+static bool games_watch(const Match *m) {
+    for (int k = 0; k < m->n; k++)
+        if (m->h[k].id >= 0 && !m->h[k].left) return true;
+    return false;
+}
+
 void ghosts_tick(Match *m, uint64_t now, int keep) {
     for (int b = 0; b < 35; b++) {
         GhostRun *r = &m->run[b];
         // (a bot that had a run - over or not - and is still in: its Mario may yet die in its tile, e.g. over a pit
         // as its input ran out)
         if (!r->g || r->dead_sent || m->is_human[b] || !m->alive[b]) { r->active = false; continue; }
+        // (the frame the server is at is up to ~2 s past the death: the game's report rides on its next message)
+        int frame = r->chunk * 30, died = frame - 60 > 1 ? frame - 60 : 1;
         if (m->tile_dead[b] && m->bots_left > keep) {
             r->active = false;
             r->dead_sent = true;
             m->scripted[b] = false;
-            LOG("[match %u] bot %d's Mario died in its tile, %d frames into its run\n", m->gid, b,
-                r->chunk * 30 - r->offset);
+            if (r->late_ms)
+                LOG("[match %u] bot %d's Mario died in its tile, %d frames into its run (a copy, started %.1f s "
+                    "later)\n", m->gid, b, frame, r->late_ms / 1000.0);
+            else
+                LOG("[match %u] bot %d's Mario died in its tile, %d frames into its run\n", m->gid, b, frame);
+            // (no player's enemy reached it, and its run went on there: the run breaks about there - on its own
+            // courses, or within GHOST_MIN_FRAMES, wherever it's replayed)
+            Ghost *g = r->g;
+            bool own = g->same || died < GHOST_MIN_FRAMES;
+            int *had = own ? &g->brk_own : &g->brk_other;
+            if (!r->changed && died < g->nin && (!*had || died < *had)) {
+                *had = died;
+                run_breaks_at(g->name, own, died);
+                LOG("[ghosts] run %s breaks when replayed%s, ~%d frames in: it counts that long from now on%s\n",
+                    g->name, own ? "" : " on other courses", died,
+                    died < GHOST_MIN_FRAMES ? " (too short: not replayed again)" : "");
+            }
             bots_knocked_out(m, b, bots_credit(m, b, now), now, false);
             continue;
+        }
+        // (one said to break, still going well past there - 7 s: a report from a player who is out comes every 2 s -
+        // with a game there to see it: it holds after all. On other courses only an "other" one says so: an own
+        // one may be past the first course)
+        int *had = r->g->same ? &r->g->brk_own : &r->g->brk_other;
+        if (*had && !r->changed && frame > *had + 420 && games_watch(m)) {
+            LOG("[ghosts] run %s goes on past ~%d frames%s, where it was said to break\n", r->g->name, *had,
+                r->g->same ? "" : " on other courses");
+            run_breaks_at(r->g->name, r->g->same, 0);
+            *had = 0;
         }
         while (r->active && now >= r->start + (uint64_t)(r->chunk + 1) * 500) send_chunk(m, b, now, keep);
     }
@@ -619,7 +819,7 @@ char *ghosts_bundle(size_t *n) {
     if (!cached || now - made > 300000) {
         free(cached), cached = NULL, cached_n = 0;
         GhostEntry *all = NULL;
-        int count = g_cfg.ghost_dir[0] ? list_runs(&all, false) : 0;  // (only this server's own)
+        int broken, count = g_cfg.ghost_dir[0] ? list_runs(&all, false, &broken) : 0;  // (only this server's own)
         bool *take = calloc((size_t)count + 1, 1);
         for (int c = 0; c < 32 && take; c++) {
             int idx[512], ni = 0;
@@ -629,7 +829,7 @@ char *ghosts_bundle(size_t *n) {
                 for (int i = 1; i < ni; i++)
                     for (int j = i; j > 0; j--) {
                         bool before = pass ? strcmp(all[idx[j]].path, all[idx[j - 1]].path) > 0
-                                           : all[idx[j]].size > all[idx[j - 1]].size;
+                                           : all[idx[j]].lasts > all[idx[j - 1]].lasts;
                         if (!before) break;
                         int t = idx[j]; idx[j] = idx[j - 1]; idx[j - 1] = t;
                     }
@@ -670,7 +870,7 @@ void ghosts_habits_backfill(void) {
     FILE *had = fopen(hp, "r");
     if (had) { fclose(had); return; }
     GhostEntry *all;
-    int n = list_runs(&all, false), added = 0;
+    int n = list_runs(&all, false, NULL), added = 0;
     for (int i = 1; i < n; i++)  // (by name: by date)
         for (int j = i; j > 0 && strcmp(all[j].path, all[j - 1].path) < 0; j--) {
             GhostEntry t = all[j];
