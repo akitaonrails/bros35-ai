@@ -19,6 +19,7 @@ typedef struct {
     NexConn *c;
     uint64_t pid, joined_ms, until_ms;  // (until: its wait for others runs out)
     bool handed_off;  // (told the relay's address and who is in)
+    bool announced;   // (the others have heard of it: once, even when it is handed off again)
     char token[48];   // (its relay login: match.c tells the players apart by it)
 } Member;
 
@@ -39,6 +40,19 @@ static uint32_t g_next_gid;
 uint32_t lobby_join(NexConn *c) {
     uint64_t now = mono_ms();
     pthread_mutex_lock(&g_lk);
+    // (a game already in a lobby that asks again keeps its one place there: two places for one game made every game in
+    // it wait for a 35th player that never came, until the match had given up on them - 2026-11-28. Its answer is
+    // new, so its hand-off is again a second after it; the others don't hear of it a second time.)
+    for (Lobby *L = g_lobbies; L; L = L->next)
+        for (int i = 0; i < L->n; i++) {
+            Member *mb = &L->m[i];
+            if (mb->c != c) continue;
+            mb->handed_off = false, mb->joined_ms = now;
+            uint32_t gid = L->gid;
+            LOG("[lobby] player %llx asks again: it keeps its place in lobby %u\n", (unsigned long long)mb->pid, gid);
+            pthread_mutex_unlock(&g_lk);
+            return gid;
+        }
     Lobby *L = g_lobbies;
     while (L && !L->taking) L = L->next;
     if (!L) {
@@ -121,9 +135,9 @@ static void hand_off(Lobby *L, Member *mb) {
         Member *o = &L->m[i];
         if (o == mb || !o->handed_off) continue;
         nex_notify(mb->c, o->pid, 3001, L->gid, o->pid, "", 1, NULL, 0);
-        nex_notify(o->c, mb->pid, 3001, L->gid, mb->pid, "", 1, NULL, 0);
+        if (!mb->announced) nex_notify(o->c, mb->pid, 3001, L->gid, mb->pid, "", 1, NULL, 0);
     }
-    mb->handed_off = true;
+    mb->handed_off = mb->announced = true;
 }
 
 // (the lock held) the lobby's match: bots fill it, and each player hears of them - at 35 its game goes on
