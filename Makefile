@@ -2,6 +2,7 @@
 # macOS: clang, SDL3 / FFmpeg / the Vulkan loader + MoltenVK + shaderc from `make deps` (or Homebrew), Vulkan renderer.
 # Windows: MSYS2 UCRT64 shell (see docs/BUILD-windows.md), clang + Vulkan renderer.
 # Linux: clang + Vulkan renderer, x86-64 or aarch64 (see docs/linux.md).
+.DEFAULT_GOAL := all
 UNAME := $(shell uname -s)
 comma := ,
 ifneq ($(filter MINGW% MSYS% CYGWIN% Windows_NT,$(UNAME) $(OS)),)
@@ -137,11 +138,12 @@ ifeq ($(ARCH),x86_64)
 GENARCH  ?= -march=x86-64-v3  # as on Windows: AVX2 + FMA for the lifted FP/SIMD code (checked at startup)
 endif
 GENFLAGS += $(GENARCH) -fPIC
-OSFLAGS  := -Wno-format  # (%llx for uint64_t, which is unsigned long here: the same size)
-SHADERC  ?= -lshaderc  # (Debian / Ubuntu's libshaderc.so; a shaderc built from source: -lshaderc_shared)
+OSFLAGS  := -Wno-format -Wno-nullability-completeness  # (%llx for uint64_t, which is unsigned long here: the same size; VMA)
+SHADERC  ?= $(if $(wildcard $(if $(DEPS),$(DEPS)/lib/libshaderc_shared.so) /usr/lib/$(ARCH)-linux-gnu/libshaderc_shared.so /usr/lib/libshaderc_shared.so),-lshaderc_shared,-lshaderc)
+SSL_LIBS ?= $(if $(wildcard $(if $(DEPS),$(DEPS)/lib/libssl.a) /usr/lib/$(ARCH)-linux-gnu/libssl.a /usr/lib/libssl.a),-l:libssl.a -l:libcrypto.a,-lssl -lcrypto)
 # -rdynamic: crash backtraces name host functions (runtime/platform/linux.c)
 LDFLAGS  := -fuse-ld=lld -rdynamic $(if $(DEPS),-L$(DEPS)/lib) -lSDL3 -lavformat -lavcodec -lavutil -lswscale \
-            -lvulkan $(SHADERC) -l:libssl.a -l:libcrypto.a -lpthread -ldl -lm
+            -lvulkan $(SHADERC) $(SSL_LIBS) -lpthread -ldl -lm
 # (online play: runtime/net, runtime/services/ssl.c; Ubuntu's libssl-dev, linked in statically as on Windows - the
 # AppImage doesn't depend on the system's OpenSSL version; the trusted roots come from the usual bundle files)
 OSFLAGS  += -DHAVE_OPENSSL
@@ -184,7 +186,7 @@ ZSTD_LIB ?= $(if $(wildcard /ucrt64/lib/libzstd.a $(if $(DEPS),$(DEPS)/lib/libzs
 else ifneq ($(PLATFORM),android)
 ZSTD_A   ?= $(firstword $(wildcard $(if $(DEPS),$(DEPS)/lib/libzstd.a) /usr/lib/$(ARCH)-linux-gnu/libzstd.a \
                 /usr/lib/libzstd.a $(if $(filter macos,$(PLATFORM)),/opt/homebrew/lib/libzstd.a /usr/local/lib/libzstd.a)))
-ZSTD_LIB ?= $(ZSTD_A)
+ZSTD_LIB ?= $(or $(ZSTD_A),$(if $(wildcard /usr/lib/$(ARCH)-linux-gnu/libzstd.so /usr/lib/libzstd.so),-lzstd))
 NUP_FLAGS := $(if $(ZSTD_A),-I$(dir $(ZSTD_A))../include)
 endif
 ifneq ($(ZSTD_LIB),)
@@ -210,8 +212,8 @@ RT_OBJ   := $(patsubst runtime/%.c,$(B)/rt/%.o,$(RT_SRC))
 # (runtime/net/localnex.c)
 SRV_SRC  := $(filter-out server/main.c,$(wildcard server/*.c))
 SRV_OBJ  := $(patsubst server/%.c,$(B)/srv/%.o,$(SRV_SRC))
-RTFLAGS  := -O2 -g -fno-strict-aliasing -Wall -Wno-unused-function -Iruntime -Iruntime/nvn $(DEPINC) $(OSFLAGS) $(WINDOWFLAG)
-CXXFLAGS := -O2 -g -std=c++17 -I$(IMGUI) -I$(IMGUI)/backends -Iruntime -Iruntime/nvn $(DEPINC) $(WINDOWFLAG)
+RTFLAGS  := -O2 -g -fno-strict-aliasing -Wall -Wno-unused-function -Iruntime -Iruntime/nvn -Ithird_party/vma $(DEPINC) $(OSFLAGS) $(WINDOWFLAG)
+CXXFLAGS := -O2 -g -std=c++17 -I$(IMGUI) -I$(IMGUI)/backends -Iruntime -Iruntime/nvn -Ithird_party/vma $(DEPINC) $(WINDOWFLAG)
 $(B)/rt/nup.o: RTFLAGS += $(NUP_FLAGS)
 # the build's commit and date, on the session log's first lines (runtime/log.c); "-dirty": built with changes not
 # committed. The stamp changes only when they do, so log.o is rebuilt then.
@@ -423,4 +425,11 @@ $(SERVER_EXE): $(SERVER_SRC) $(wildcard server/*.h) runtime/net/nexwire.h
 	@mkdir -p $(dir $@)
 	$(CC) -O2 -g -std=gnu11 -Wall -Wextra -DNEXWIRE_CODEC_ONLY $(SERVER_SRC) -o $@ $(SERVER_LIBS)
 
-.PHONY: dmg all gen gen-helper gen-objs runtime-objs deps deps-windows app dist appimage appimages server
+check: $(EXE)
+	@mkdir -p $(B)/tests
+	$(CC) -Wall -Wextra -Iruntime tools/test_launcher_cli.c runtime/launcher_cli.c -o $(B)/tests/test_launcher_cli
+	$(CC) -O2 -pthread -Wno-format -Iruntime tools/test_condvar.c -o $(B)/tests/test_condvar
+	$(B)/tests/test_condvar
+	python3 tools/test_recomplauncher.py --exe $(EXE) --parser $(B)/tests/test_launcher_cli -v
+
+.PHONY: dmg all gen gen-helper gen-objs runtime-objs deps deps-windows app dist appimage appimages server check

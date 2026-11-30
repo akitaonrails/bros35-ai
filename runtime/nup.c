@@ -332,10 +332,10 @@ const char *nup_summary(const NupGame *g) { return g ? g->summary : ""; }
 // 0 read, -1 a read error or damaged data, 1 stopped early.
 typedef bool (*Sink)(void *ctx, const uint8_t *p, size_t n);
 static int read_file(NupGame *g, const FileRec *f, Sink sink, void *ctx) {
-    static uint8_t in[1 << 17], out[1 << 17];  // (Setup's one thread)
+    static uint8_t in[1 << 17];  // (Setup's one thread)
     if (!f->size) return 0;
     if (fseek64(g->f, (int64_t)f->off, SEEK_SET)) return -1;
-    uint64_t left = f->stored, made = 0;
+    uint64_t left = f->stored;
     if (f->codec == 0) {
         while (left) {
             size_t n = left < sizeof in ? (size_t)left : sizeof in;
@@ -348,6 +348,8 @@ static int read_file(NupGame *g, const FileRec *f, Sink sink, void *ctx) {
 #ifndef HAVE_ZSTD
     return -2;  // (packed: this build can't unpack it)
 #else
+    static uint8_t out[1 << 17];
+    uint64_t made = 0;
     ZSTD_DStream *z = ZSTD_createDStream();
     if (!z) return -1;
     ZSTD_initDStream(z);

@@ -96,7 +96,7 @@ class RuntimeTests(unittest.TestCase):
                 args = ()
             if "wrong-version" in args:
                 (source / "exefs").mkdir()
-                (source / "romfs/Worlds").mkdir(parents=True)
+                (source / "romfs/Archive").mkdir(parents=True)
                 (source / "exefs/main").write_bytes(bytes(128))
                 (source / "exefs/main.npdm").write_bytes(b"fixture")
                 args = ()

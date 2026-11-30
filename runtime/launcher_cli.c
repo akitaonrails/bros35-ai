@@ -70,7 +70,7 @@ int prime_cli_parse(int argc, char **argv, PrimeLaunchOptions *o) {
 void prime_cli_help(void) {
     puts("bros35\n"
          "  --prepare --game=<folder>\n"
-         "      Set up Metroid Prime Remastered v1.0.0 from its extracted exefs and romfs folders without a\n"
+         "      Set up Super Mario Bros. 35 v1.0.2 from its extracted exefs and romfs folders without a\n"
          "      window; exit 0 when ready. Prints progress <0..1> <message>. Details: bros35-setup.log in\n"
          "      the data folder.\n"
          "  --play               Start the prepared game directly.\n"
