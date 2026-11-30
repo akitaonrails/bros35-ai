@@ -42,6 +42,10 @@ typedef struct {  // a real player of the match
     uint64_t attack_window_ms;
     int attacks;     // (its enemies sent this second: what counts toward the bots' knockouts)
     int watching;    // (out, the player it watches: its ChangeWatch; -1 none)
+    // its match messages from before "GO!" - its start item above all (a Super Mushroom or a Fire Flower bought with
+    // coins): its run is recorded from "GO!" on, and starts with these (ghosts.c)
+    struct { uint8_t rpc, n, p[32]; } pre[8];
+    int npre;
 } Human;
 
 typedef struct Ghost Ghost;  // a recorded run (ghosts.c)
@@ -99,7 +103,7 @@ struct Match {
     GhostRun run[35];
     bool scripted[35];    // (replaying a run: the match's pace leaves it be)
     bool tile_dead[35];   // (a player's game saw its Mario die in its tile)
-    GhostRec *rec[MAX_PLAYERS];  // each player's run, recorded from "GO!"
+    GhostRec *rec[MAX_PLAYERS];  // each player's run, recorded from "GO!" (with its messages from before)
 };
 
 void match_ref(Match *m);

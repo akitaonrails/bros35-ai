@@ -130,7 +130,13 @@ matchmaking, then eagle (WebSocket, bit-packed packets) for the match. The serve
   1.5 s, so real players' messages stay in step with their input.
 - **Recorded runs** (`server/ghosts.c`): the game plays another player back from that player's input and messages
   alone, frame for frame. So the server records every real player's run (the match's courses, then the player's
-  messages from "GO!"). Since 2026-11-28 **every match replays runs whenever there are any**, on every bot (before,
+  messages from "GO!", and first, at 0 ms, the ones it sent before "GO!"). Those matter: a player who bought a start
+  item (a Super Mushroom for 20 coins, a Fire Flower for 50) says so in an Item message about a second before its
+  first input, and a game shows another player starting big only from that message (not from the item in its
+  JoinMatch). Runs recorded before 2026-11-30 (`# bros35 ghost 1`) don't have it: replayed, such a player's Super or
+  Fire Mario was a small Mario, who died at the first hit the player had taken (or the first enemy a fireball had
+  got, or the first brick a big Mario had broken) - in every bot replaying that run at once, often within seconds of
+  the start. Runs with their start say `# bros35 ghost 2`. Since 2026-11-28 **every match replays runs whenever there are any**, on every bot (before,
   only 25% + 10% per course with runs of matches did, at most 80%, and only up to three bots per run: the other tiles
   stood still, so players saw the bots move in one match and not in the next). The match starts on a course at random:
   any course with a run that lasts (30 s or more), each as likely - so every bot has a run to replay (none: any
@@ -155,10 +161,15 @@ matchmaking, then eagle (WebSocket, bit-packed packets) for the match. The serve
   465, two matches in a row). The server learns that frame from the games' tile-death reports (only from a bot no
   player's enemy reached) and keeps it in `breaks.txt` beside the runs: the run then counts only that long - for the
   match's course, which runs it uses and which it copies (copies go out before it) - and a run that breaks within
-  10 s isn't replayed again (nor sent in `GET /runs`). Two kinds (`<run> <own> <other>`): seen with the run on its own
-  courses (or within 10 s: no course is over that soon) counts everywhere; seen with a match's other courses counts
-  only there, since past its first course such a run goes another way. A run seen alive 7 s past its frame is taken
-  off the list.
+  10 s isn't replayed again (nor sent in `GET /runs`). Two kinds (`<run> <own> <other> <seen>`): seen with the run on
+  its own courses (or within 10 s: no course is over that soon) counts everywhere; seen with a match's other courses
+  counts only there, since past its first course such a run goes another way. A run seen alive 7 s past its frame is
+  taken off the list.
+- **Runs whose start isn't known** (recorded before 2026-11-30, see above) count only as far as a replay was seen to
+  hold: a bot replaying it went that far with no player's enemy in its course, a player's game watching, and its
+  Mario didn't die in its tile (`<seen>`, in frames, minus the last 5 s: a tile-death report can still be on its
+  way). Until one has been seen to hold 30 s it plays only as it was, on one bot, never in copies - if it had a start
+  item, that costs one bot instead of most of a match - and copies of it go out before where it was seen to hold.
 - **Habits** (`server/habits.c`): every real player's run, however short, leaves a line in `habits.txt`: how long it
   lasted, its enemies sent (by kind), its first, its target changes (by mode), the enemies it received, its items,
   how it went out. A bot without a run plays by one real player's line, picked at random: enemies as often as that
