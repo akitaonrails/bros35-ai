@@ -47,11 +47,12 @@ Goal: Transform `bros35` into a clean, self-contained **single-player Super Mari
   - Parallel latency benchmark (`~0.006 ms` per 60 Hz frame for 34 simultaneous bots, well below the `0.50 ms` budget).
 - **Verification Gate:** `rm -rf build && make -j8 && make check` passes all AI unit, swarm-reactivity, persona, live relay, and latency benchmarks.
 
-### Milestone 4: Jev-Style Calibrated Micro-MLP Training & Integration — **IN PROGRESS**
-- [ ] Implement pure-C SIMD-friendly micro-MLP inference (`runtime/ai/ai_mlp.c`: `96 -> 128 -> 64 -> 12` heads for movement, roulette, and targeting).
-- [ ] Write reproducible training & evaluation pipeline (`tools/train_ai_mlp.py`) using `ctypes` against `ai_sim.c` (DAgger imitation distillation from deep-horizon search + PPO policy refinement under randomized `PopEnemy` enemy swarms) and export `runtime/ai/ai_weights_data.inc`.
-- [ ] Train weights, validate held-out course + swarm survival metrics, and integrate the calibrated MLP + 1-step kinematic safety filter as the default fast brain in `runtime/ai/`.
-- **Verification Gate:** Trained MLP beats random/heuristic baselines by wide margins on held-out 3x enemy-swarm courses, matches amateur human survival/KO distributions, and keeps 34-bot parallel inference well under 0.5 ms/frame in `make check`.
+### Milestone 4: Jev-Style Calibrated Micro-MLP Training & Integration — **DONE**
+- [x] Implement pure-C micro-MLP inference (`runtime/ai/ai_mlp.c`: `96 -> 128 -> 64 -> 11` heads for 10 movement macro-actions + Item Roulette trigger).
+- [x] Refine ego-centric telemetry (`runtime/ai/ai_sim.c`) with proximity-encoded pit/wall sensors, sub-tile X phase, relative threat closing velocity, and explicit threat-presence flags.
+- [x] Write reproducible training & evaluation pipeline (`tools/train_ai_mlp.py`) using `ctypes` against compiled `runtime/ai/*.c` (3-round cost-sensitive AggreVaTe / DAgger distillation with expected Q-regret penalty across Worlds 1–6 under `0x..5x` `PopEnemy` swarms) and export `runtime/ai/ai_weights_data.inc` (`trained = true`).
+- [x] Validate zero-memorization generalization on strictly held-out Worlds 7–8 (`7-1..8-4`) under `3x` `PopEnemy` swarms (standalone pure MLP beats Random & Rigid baselines; calibrated MLP + kinematic safety filter clears held-out stages cleanly) and verify 34-bot parallel latency stays `< 0.01 ms/frame` in `make check`.
+- **Verification Gate:** `rm -rf build && make -j8 && make check` + `test_simd.py` pass with 0 errors and 0 warnings.
 
 ### Milestone 5: Direct Switch Guest-RAM Sensor Bridge & Live In-Game Verification — **BLOCKED ON USER GAME FILES**
 *Requires user-supplied Super Mario Bros. 35 v1.0.2 Switch files (`extracted/exefs` + `extracted/romfs` or `.nup`, never committed per `CONTRIBUTING.md`).*

@@ -44,50 +44,50 @@ void ai_persona_init(AiPersona *p, int slot_index, int difficulty_preset, uint64
 
     switch (tier) {
     case AI_TIER_ROOKIE:
-        p->horizon_frames = (uint8_t)(13 + (int)(j0 * 5.0f));       // 13..18 frames (~250 ms lookahead)
-        p->max_tracked_enemies = (uint8_t)(2 + (j1 > 0.5f));        // 2..3 threats tracked
-        p->decision_period = (uint8_t)(7 + (int)(j2 * 2.9f));       // 7..9 frames reaction cadence
-        p->temperature = 0.90f + j0 * 0.40f;
-        p->mlp_blend = 0.65f;
-        p->hesitation_prob = 0.14f;
-        p->stomp_greed = 0.45f;
+        p->horizon_frames = (uint8_t)(11 + (int)(j0 * 2.9f));       // 11..13 frames (~200 ms lookahead)
+        p->max_tracked_enemies = 2;                                 // 2 threats tracked
+        p->decision_period = (uint8_t)(9 + (int)(j2 * 1.9f));       // 9..10 frames reaction cadence
+        p->temperature = 1.20f + j0 * 0.30f;
+        p->mlp_blend = 0.35f;
+        p->hesitation_prob = 0.20f;
+        p->stomp_greed = 0.40f;
         p->roulette_coin_threshold = 32 + (int)(j1 * 12.0f);
         p->panic_roulette = false;
         p->retarget_frames = (uint16_t)(600 + (int)(j2 * 300.0f));
         break;
     case AI_TIER_CASUAL:
-        p->horizon_frames = (uint8_t)(20 + (int)(j0 * 4.9f));       // 20..24 frames
-        p->max_tracked_enemies = (uint8_t)(4 + (j1 > 0.5f));        // 4..5 threats
-        p->decision_period = (uint8_t)(5 + (j2 > 0.5f));            // 5..6 frames
-        p->temperature = 0.50f + j0 * 0.28f;
-        p->mlp_blend = 0.60f;
-        p->hesitation_prob = 0.06f;
-        p->stomp_greed = 0.85f;
+        p->horizon_frames = (uint8_t)(16 + (int)(j0 * 2.9f));       // 16..18 frames
+        p->max_tracked_enemies = (uint8_t)(3 + (j1 > 0.5f));        // 3..4 threats
+        p->decision_period = (uint8_t)(6 + (j2 > 0.5f));            // 6..7 frames
+        p->temperature = 0.72f + j0 * 0.20f;
+        p->mlp_blend = 0.30f;
+        p->hesitation_prob = 0.09f;
+        p->stomp_greed = 0.75f;
         p->roulette_coin_threshold = 24 + (int)(j1 * 8.0f);
         p->panic_roulette = j2 > 0.35f;
         p->retarget_frames = (uint16_t)(420 + (int)(j2 * 240.0f));
         break;
     case AI_TIER_REGULAR:
-        p->horizon_frames = (uint8_t)(26 + (int)(j0 * 4.9f));       // 26..30 frames
-        p->max_tracked_enemies = (uint8_t)(6 + (j1 > 0.5f));        // 6..7 threats
-        p->decision_period = (uint8_t)(4 + (j2 > 0.6f));            // 4..5 frames
-        p->temperature = 0.28f + j0 * 0.16f;
-        p->mlp_blend = 0.55f;
-        p->hesitation_prob = 0.02f;
-        p->stomp_greed = 1.25f;
+        p->horizon_frames = (uint8_t)(24 + (int)(j0 * 4.9f));       // 24..28 frames
+        p->max_tracked_enemies = (uint8_t)(5 + (j1 > 0.5f));        // 5..6 threats
+        p->decision_period = (uint8_t)(4 + (j2 > 0.5f));            // 4..5 frames
+        p->temperature = 0.36f + j0 * 0.14f;
+        p->mlp_blend = 0.25f;
+        p->hesitation_prob = 0.03f;
+        p->stomp_greed = 1.15f;
         p->roulette_coin_threshold = 20 + (int)(j1 * 5.0f);
         p->panic_roulette = true;
         p->retarget_frames = (uint16_t)(280 + (int)(j2 * 180.0f));
         break;
     case AI_TIER_STRONG:
     default:
-        p->horizon_frames = (uint8_t)(33 + (int)(j0 * 5.0f));       // 33..38 frames
+        p->horizon_frames = (uint8_t)(34 + (int)(j0 * 4.9f));       // 34..38 frames
         p->max_tracked_enemies = AI_MAX_OBS_THREATS;                // all 8 threats
-        p->decision_period = (uint8_t)(3 + (j2 > 0.7f));            // 3..4 frames
-        p->temperature = 0.12f + j0 * 0.12f;
-        p->mlp_blend = 0.45f;
+        p->decision_period = 3;                                     // 3 frames
+        p->temperature = 0.12f + j0 * 0.08f;
+        p->mlp_blend = 0.18f;
         p->hesitation_prob = 0.0f;
-        p->stomp_greed = 1.65f;
+        p->stomp_greed = 1.60f;
         p->roulette_coin_threshold = 20 + (int)(j1 * 2.0f);
         p->panic_roulette = true;
         p->retarget_frames = (uint16_t)(180 + (int)(j2 * 140.0f));

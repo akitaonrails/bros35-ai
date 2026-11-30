@@ -974,24 +974,30 @@ void ai_sim_observe(const AiSim *sim, int max_enemies, int players_left, int att
         float surf = obs->slice_pit[s] ? PIT_GROUND_Y : (obs->slice_ground_y[s] - obs->slice_step_h[s]);
         out_vec[28 + s] = obs->slice_pit[s] ? -1.0f : fmaxf(-1.5f, fminf(1.5f, (obs->y - surf) / 64.0f));
     }
-    out_vec[40] = obs->next_pit_dx < 900.0f ? fminf(obs->next_pit_dx, 176.0f) / 176.0f : 1.0f;
-    out_vec[41] = obs->next_pit_dx < 900.0f ? 1.0f : 0.0f;
-    out_vec[42] = fminf(obs->next_pit_width, 96.0f) / 64.0f;
-    out_vec[43] = obs->next_wall_dx < 900.0f ? fminf(obs->next_wall_dx, 176.0f) / 176.0f : 1.0f;
-    out_vec[44] = obs->next_wall_dx < 900.0f ? 1.0f : 0.0f;
-    out_vec[45] = fminf(obs->next_wall_h, 64.0f) / 48.0f;
+    // [40..47]: proximity-encoded pit/wall sensors (0 = safe/none, 1 = right at ledge/wall) + elevation + sub-tile X
+    out_vec[40] = obs->next_pit_dx < 176.0f ? (1.0f - obs->next_pit_dx / 176.0f) : 0.0f;
+    out_vec[41] = obs->next_pit_dx <= 18.0f ? 1.0f : (obs->next_pit_dx <= 44.0f ? 0.4f : 0.0f);
+    out_vec[42] = obs->next_pit_dx < 176.0f ? fminf(obs->next_pit_width, 96.0f) / 64.0f : 0.0f;
+    out_vec[43] = obs->next_wall_dx < 176.0f ? (1.0f - obs->next_wall_dx / 176.0f) : 0.0f;
+    out_vec[44] = obs->next_wall_dx <= 16.0f ? 1.0f : (obs->next_wall_dx <= 40.0f ? 0.4f : 0.0f);
+    out_vec[45] = obs->next_wall_dx < 176.0f ? fminf(obs->next_wall_h, 64.0f) / 48.0f : 0.0f;
     out_vec[46] = (BASE_GROUND_Y - obs->y) / 64.0f;
-    out_vec[47] = fmaxf(0.0f, (GOAL_X - obs->x) / GOAL_X);
+    out_vec[47] = fmodf(obs->x, (float)AI_SIM_TILE) / (float)AI_SIM_TILE;
 
-    // [48..95]: up to 8 dynamic threats x 6 features
-    for (int i = 0; i < obs->num_threats; i++) {
-        const AiThreat *t = &obs->threats[i];
+    // [48..95]: up to 8 dynamic threats x 6 features (explicit presence flag + non-zero empty distance)
+    for (int i = 0; i < AI_MAX_OBS_THREATS; i++) {
         int base = 48 + i * 6;
-        out_vec[base + 0] = t->dx / 160.0f;
-        out_vec[base + 1] = t->dy / 96.0f;
-        out_vec[base + 2] = t->vx / 4.0f;
-        out_vec[base + 3] = t->vy / 5.0f;
-        out_vec[base + 4] = t->stompable ? 1.0f : -1.0f;
-        out_vec[base + 5] = t->lethal_top ? 1.0f : (t->is_shell ? 0.5f : 0.0f);
+        if (i < obs->num_threats) {
+            const AiThreat *t = &obs->threats[i];
+            out_vec[base + 0] = 1.0f;
+            out_vec[base + 1] = t->dx / 160.0f;
+            out_vec[base + 2] = t->dy / 96.0f;
+            out_vec[base + 3] = (t->vx - obs->vx) / 4.0f;
+            out_vec[base + 4] = t->stompable ? 1.0f : 0.0f;
+            out_vec[base + 5] = t->lethal_top ? 1.0f : (t->is_shell ? 0.5f : 0.0f);
+        } else {
+            out_vec[base + 0] = 0.0f;
+            out_vec[base + 1] = 1.5f;  // far ahead when slot is empty, never 0.0 (on Mario)
+        }
     }
 }

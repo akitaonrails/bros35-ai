@@ -314,13 +314,15 @@ AiDecision ai_decide(const AiObs *obs, const float obs_vec[AI_OBS_DIM], const Ai
         for (int a = 0; a < AI_NUM_ACTIONS; a++) mean += logits[a];
         mean /= (float)AI_NUM_ACTIONS;
 
-        float b = persona->mlp_blend;
+        // System-1 / System-2 arbitration: the calibrated MLP guides normal platforming, while tactical kinematic
+        // rollouts take precedence as dynamic multi-enemy swarm density rises.
+        float b = persona->mlp_blend / (1.0f + 0.85f * (float)obs->num_threats);
         for (int a = 0; a < AI_NUM_ACTIONS; a++) {
-            float mlp_term = (logits[a] - mean) * 6.0f;
-            if (plan_scores[a] < -35.0f && !cornered) {
-                combined[a] = plan_scores[a] + b * 0.25f * mlp_term;  // preserve hard pit/lethal safety veto
+            float mlp_term = (logits[a] - mean) * 2.2f;
+            if (plan_scores[a] < -10.0f && !cornered) {
+                combined[a] = plan_scores[a];  // never dilute kinematic pit/enemy hazard vetoes
             } else {
-                combined[a] = (1.0f - b) * plan_scores[a] + b * (plan_scores[a] * 0.35f + mlp_term);
+                combined[a] = plan_scores[a] + b * mlp_term;
             }
         }
     }

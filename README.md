@@ -151,7 +151,7 @@ itself a fork of [LAS Recomp](https://github.com/peiikai/LASRecomp) (MIT).
 bros35 is a fan project. It is not affiliated with, endorsed by or sponsored by Nintendo or Arika. *Super Mario Bros.*
 and *Super Mario Bros. 35* are trademarks of Nintendo. No game files, game code, assets or fonts of the game are
 included - not in this repository and not in release builds. You must provide your own legally obtained copy of the
-game. Online play is only on bros35 servers.
+game. All 35-Player Battle sessions run locally on your machine against AI opponents; there is no online play.
 
 ## License
 
@@ -160,7 +160,7 @@ contributors for their changes). Third-party components keep their own licenses:
 Allocator (MIT), SMAA (MIT), AMD FSR 1 (MIT), AMD's FSR API headers (MIT), AMD's FSR 3 / 4 runtime in the Windows
 release (AMD's license, binary form only: `AMD-FSR-LICENSE.md` next to the executable), bcdec (MIT), miniz (MIT), code
 ported from Ryujinx (MIT), the Press Start 2P and Rubik fonts (SIL OFL 1.1), SDL 3 (zlib), FFmpeg (LGPL 2.1+, linked
-dynamically), shaderc (Apache 2.0), OpenSSL (Apache 2.0), zstd (BSD), the Zig compiler (MIT; its LLVM / Clang / LLD:
+dynamically), shaderc (Apache 2.0), zstd (BSD), the Zig compiler (MIT; its LLVM / Clang / LLD:
 Apache 2.0 with LLVM exceptions; its C library headers keep their own licenses) and the game code generator helper's
 bundled libraries listed below (Unicorn is under the GPL: the helper is a separate program the setup runs, and its
 sources are this repository plus Unicorn's published sources). The license covers bros35's code only - it grants
@@ -175,7 +175,6 @@ The Windows release includes these components; their source code for the exact v
 | FFmpeg (LGPL configuration: only the codecs the game's movies use) | 9.0.2 | LGPL 2.1+ | https://ffmpeg.org/releases/ |
 | SDL 3 | 3.4.18 | zlib | https://github.com/libsdl-org/SDL/releases/tag/release-3.4.18 |
 | shaderc (GLSL to SPIR-V) | 2026.4 | Apache 2.0 | https://github.com/google/shaderc |
-| OpenSSL (online play; linked in) | 3.6.5 | Apache 2.0 | https://github.com/openssl/openssl/releases/tag/openssl-3.6.5 |
 | zstd (.nup packages; linked in) | 1.5.7 | BSD | https://github.com/facebook/zstd/releases/tag/v1.5.7 |
 | libiconv (used by SDL 3) | 1.19 | LGPL 2.1+ | https://ftp.gnu.org/pub/gnu/libiconv/libiconv-1.19.tar.gz |
 | GCC runtime: libgcc, libstdc++ | 16.2.0 | GPL 3.0 with the GCC Runtime Library Exception | https://gcc.gnu.org/ |
@@ -193,14 +192,14 @@ The Windows release includes these components; their source code for the exact v
 | AMD FSR SDK runtime: `amd_fidelityfx_loader_vk.dll`, `amd_fidelityfx_upscaler_vk.dll` (AMD's signed binaries; FSR 3 / 4) | 2.4.0 | AMD's license (binary redistribution; `AMD-FSR-LICENSE.md`) | https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/releases/tag/v2.4.0 (`tools/fetch_ffx.sh`) |
 
 The build scripts that fetch and build these (with checksums) are in this repository: `tools/build_deps_windows.sh`
-and `tools/primegen.spec`. The Windows build takes SDL 3, shaderc, OpenSSL, zstd, libiconv and the compiler runtime
+and `tools/primegen.spec`. The Windows build takes SDL 3, shaderc, zstd, libiconv and the compiler runtime
 from MSYS2's UCRT64 packages (https://packages.msys2.org, which links each package's source).
 
 The Linux AppImage bundles the same components, built from pinned sources (with checksums) in an Ubuntu 22.04
 container by `tools/linux/build_deps.sh` and `tools/linux/gen_helper.sh` - FFmpeg 9.0.2 (the same LGPL configuration),
 SDL 3 3.4.16, shaderc 2026.3, Zig 0.17.0, PyInstaller 6.22.3, CPython 3.12.15, Capstone 5.0.9, Unicorn 2.1.4,
-python-lz4 4.4.5 and the fonts - with OpenSSL and zstd linked in from Ubuntu 22.04's packages. The C / C++ runtime
+python-lz4 4.4.5 and the fonts - with zstd linked in from Ubuntu 22.04's packages. The C / C++ runtime
 (glibc, libstdc++), the Vulkan loader and the GPU drivers are the system's and are not bundled. The macOS app
 bundles SDL 3, FFmpeg, shaderc, the Vulkan loader and MoltenVK (Apache 2.0) built by `tools/build_deps_macos.sh`, with
-OpenSSL and zstd linked in from Homebrew. The Android build bundles SDL 3, FFmpeg and shaderc built by
+zstd linked in from Homebrew. The Android build bundles SDL 3, FFmpeg and shaderc built by
 `tools/android/build_deps.sh`.

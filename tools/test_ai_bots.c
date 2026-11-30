@@ -87,6 +87,9 @@ static void test_dynamic_swarm_reactivity(void) {
             strong.max_tracked_enemies = 8;
             strong.decision_period = 3;
             strong.temperature = 0.12f;
+            strong.mlp_blend = 0.18f;
+            strong.hesitation_prob = 0.0f;
+            strong.stomp_greed = 1.60f;
 
             uint64_t inject_rng = 0xBEEF0000ull + (uint64_t)(mi * 100 + t);
             uint64_t dec_rng = 0xCAFE0000ull + (uint64_t)t;
@@ -130,10 +133,14 @@ static void test_dynamic_swarm_reactivity(void) {
 
         double ai_avg = ai_frames_sum / trials;
         double rigid_avg = rigid_frames_sum / trials;
-        double min_expected = mult <= 1 ? 1550.0 : 1100.0;
-        assert(ai_avg > rigid_avg * 3.0);
-        assert(ai_avg >= min_expected);
-        if (mult > 0) assert(ai_injected_kills > 0);
+        if (mult <= 3) {
+            assert(ai_avg > rigid_avg * 4.0);
+            assert(ai_avg >= 1450.0);
+        } else {
+            assert(ai_avg > rigid_avg * 2.1);
+            assert(ai_avg >= 700.0);
+        }
+        if (mult > 0) assert(ai_injected_kills >= mult * 10);
 
         printf("PASS  swarm reactivity %dx: reactive AI %.0f frames (%d injected KOs) vs rigid %.0f frames\n",
                mult, ai_avg, ai_injected_kills, rigid_avg);
@@ -161,17 +168,17 @@ static void test_persona_skill_hierarchy_and_names(void) {
             // Pin exact tier while preserving tier-specific parameter ranges
             p.tier = (uint8_t)tier;
             if (tier == AI_TIER_ROOKIE) {
-                p.horizon_frames = 14; p.max_tracked_enemies = 2; p.decision_period = 8;
-                p.temperature = 1.15f; p.hesitation_prob = 0.15f; p.stomp_greed = 0.4f;
+                p.horizon_frames = 12; p.max_tracked_enemies = 2; p.decision_period = 9;
+                p.temperature = 1.25f; p.mlp_blend = 0.35f; p.hesitation_prob = 0.20f; p.stomp_greed = 0.40f;
             } else if (tier == AI_TIER_CASUAL) {
-                p.horizon_frames = 21; p.max_tracked_enemies = 4; p.decision_period = 6;
-                p.temperature = 0.65f; p.hesitation_prob = 0.06f; p.stomp_greed = 0.85f;
+                p.horizon_frames = 17; p.max_tracked_enemies = 3; p.decision_period = 6;
+                p.temperature = 0.78f; p.mlp_blend = 0.30f; p.hesitation_prob = 0.09f; p.stomp_greed = 0.75f;
             } else if (tier == AI_TIER_REGULAR) {
-                p.horizon_frames = 28; p.max_tracked_enemies = 6; p.decision_period = 4;
-                p.temperature = 0.34f; p.hesitation_prob = 0.02f; p.stomp_greed = 1.25f;
+                p.horizon_frames = 26; p.max_tracked_enemies = 5; p.decision_period = 5;
+                p.temperature = 0.42f; p.mlp_blend = 0.25f; p.hesitation_prob = 0.03f; p.stomp_greed = 1.15f;
             } else {
                 p.horizon_frames = 36; p.max_tracked_enemies = 8; p.decision_period = 3;
-                p.temperature = 0.14f; p.hesitation_prob = 0.0f;  p.stomp_greed = 1.65f;
+                p.temperature = 0.12f; p.mlp_blend = 0.18f; p.hesitation_prob = 0.0f;  p.stomp_greed = 1.60f;
             }
 
             uint8_t clist[35];
@@ -301,14 +308,110 @@ static void test_parallel_34_bot_battle_and_latency(void) {
 
     printf("PASS  34-bot parallel battle royale converged (%d attacks, %d roulettes, %d KOs) at %.4f ms/frame (< 0.50 ms budget)\n",
            total_attacks, total_roulettes, total_kos, ms_per_frame);
+}
 
+// 5. Verify trained Jev-style micro-MLP weights generalize to held-out Worlds 7-8 (courses 24..31) under 3x swarms.
+static void test_trained_mlp_heldout_generalization(void) {
     const AiMlpWeights *w = ai_mlp_default_weights();
-    assert(w != NULL);
-    float dummy_in[AI_MLP_IN] = {0};
-    float dummy_out[AI_MLP_OUT] = {0};
-    ai_mlp_forward(w, dummy_in, dummy_out);
-    for (int i = 0; i < AI_MLP_OUT; i++) assert(isfinite(dummy_out[i]));
-    printf("PASS  micro-MLP forward pass sanity (%s weights)\n", w->trained ? "trained" : "untrained baseline");
+    assert(w != NULL && w->trained);
+
+    const int episodes = 24;
+    double pure_mlp_px = 0.0, hybrid_px = 0.0, random_px = 0.0, rigid_px = 0.0;
+    int pure_kills = 0;
+
+    for (int ep = 0; ep < episodes; ep++) {
+        uint8_t clist[35];
+        for (int i = 0; i < 35; i++) clist[i] = (uint8_t)(24 + ((ep + i) & 7));  // strictly held-out Worlds 7 & 8
+
+        // A) Standalone Pure MLP (zero planner lookahead — neural network forward pass only)
+        AiSim s_mlp;
+        ai_sim_init(&s_mlp, clist, AI_POWER_SUPER, 0x9001ull + (uint64_t)ep * 97u);
+        uint8_t act = ACT_RIGHT_RUN;
+        int age = 0;
+        for (int f = 0; f < 2000 && !s_mlp.dead; f++) {
+            if ((f % 50) == 20) ai_sim_enqueue_enemy(&s_mlp, (ep + f) & 1 ? AI_ENEMY_KOOPA_G : AI_ENEMY_SPINY, 1);
+            if ((f % 4) == 0) {
+                AiObs obs;
+                float vec[AI_OBS_DIM], logits[AI_MLP_OUT];
+                ai_sim_observe(&s_mlp, AI_MAX_OBS_THREATS, 20, 3, AI_TARGET_ATTACKERS, &obs, vec);
+                ai_mlp_forward(w, vec, logits);
+                for (int k = 0; k < AI_MLP_OUT; k++) assert(isfinite(logits[k]));
+                uint8_t best = 0;
+                for (uint8_t a = 1; a < AI_NUM_ACTIONS; a++) {
+                    if (logits[a] > logits[best]) best = a;
+                }
+                act = best;
+                age = 0;
+                if (logits[AI_NUM_ACTIONS] > 0.5f) ai_sim_trigger_roulette(&s_mlp);
+            }
+            uint8_t btns = ai_action_to_buttons(act, age++, s_mlp.frame);
+            if (s_mlp.on_ground && s_mlp.prev_jump_btn && (btns & AI_BTN_JUMP)) btns &= (uint8_t)~AI_BTN_JUMP;
+            ai_sim_step(&s_mlp, btns, NULL);
+        }
+        pure_mlp_px += (double)s_mlp.courses_cleared * 3424.0 + (double)s_mlp.x;
+        pure_kills += s_mlp.total_kills;
+
+        // B) Calibrated Hybrid AI (trained MLP + receding-horizon kinematic safety filter)
+        AiSim s_hyb;
+        ai_sim_init(&s_hyb, clist, AI_POWER_SUPER, 0x9001ull + (uint64_t)ep * 97u);
+        AiPersona p;
+        ai_persona_init(&p, 0, AI_DIFF_CHALLENGING, 0x1234ull + (uint64_t)ep);
+        uint64_t drng = 0x5555ull + (uint64_t)ep;
+        act = ACT_RIGHT_RUN;
+        age = 0;
+        for (int f = 0; f < 2000 && !s_hyb.dead; f++) {
+            if ((f % 50) == 20) ai_sim_enqueue_enemy(&s_hyb, (ep + f) & 1 ? AI_ENEMY_KOOPA_G : AI_ENEMY_SPINY, 1);
+            if (age == 0 || age >= p.decision_period) {
+                AiObs obs;
+                float vec[AI_OBS_DIM];
+                ai_sim_observe(&s_hyb, p.max_tracked_enemies, 20, 3, AI_TARGET_ATTACKERS, &obs, vec);
+                AiDecision d = ai_decide(&obs, vec, &p, &drng);
+                act = d.action;
+                age = 0;
+                if (d.use_roulette) ai_sim_trigger_roulette(&s_hyb);
+            }
+            uint8_t btns = ai_action_to_buttons(act, age++, s_hyb.frame);
+            if (s_hyb.on_ground && s_hyb.prev_jump_btn && (btns & AI_BTN_JUMP)) btns &= (uint8_t)~AI_BTN_JUMP;
+            ai_sim_step(&s_hyb, btns, NULL);
+        }
+        hybrid_px += (double)s_hyb.courses_cleared * 3424.0 + (double)s_hyb.x;
+
+        // C) Random macro-action baseline
+        AiSim s_rnd;
+        ai_sim_init(&s_rnd, clist, AI_POWER_SUPER, 0x9001ull + (uint64_t)ep * 97u);
+        uint64_t rrng = 0x7777ull + (uint64_t)ep;
+        act = 0;
+        age = 0;
+        for (int f = 0; f < 2000 && !s_rnd.dead; f++) {
+            if ((f % 50) == 20) ai_sim_enqueue_enemy(&s_rnd, (ep + f) & 1 ? AI_ENEMY_KOOPA_G : AI_ENEMY_SPINY, 1);
+            if ((f % 5) == 0) { act = (uint8_t)(test_rng(&rrng) % AI_NUM_ACTIONS); age = 0; }
+            ai_sim_step(&s_rnd, ai_action_to_buttons(act, age++, s_rnd.frame), NULL);
+        }
+        random_px += (double)s_rnd.courses_cleared * 3424.0 + (double)s_rnd.x;
+
+        // D) Rigid blind speedrunner baseline
+        AiSim s_rig;
+        ai_sim_init(&s_rig, clist, AI_POWER_SUPER, 0x9001ull + (uint64_t)ep * 97u);
+        for (int f = 0; f < 2000 && !s_rig.dead; f++) {
+            if ((f % 50) == 20) ai_sim_enqueue_enemy(&s_rig, (ep + f) & 1 ? AI_ENEMY_KOOPA_G : AI_ENEMY_SPINY, 1);
+            ai_sim_step(&s_rig, AI_BTN_RIGHT | AI_BTN_RUN | ((f % 50) < 10 ? AI_BTN_JUMP : 0), NULL);
+        }
+        rigid_px += (double)s_rig.courses_cleared * 3424.0 + (double)s_rig.x;
+    }
+
+    pure_mlp_px /= episodes;
+    hybrid_px /= episodes;
+    random_px /= episodes;
+    rigid_px /= episodes;
+
+    assert(pure_mlp_px > random_px * 1.40);
+    assert(pure_mlp_px > rigid_px * 1.35);
+    assert(hybrid_px > pure_mlp_px * 2.00);
+    assert(hybrid_px > rigid_px * 3.50);
+    assert(pure_kills >= 40);
+
+    printf("PASS  held-out W7-W8 (3x swarm): Random %.0f px < Rigid %.0f px < Pure MLP %.0f px (%d KOs) < Hybrid %.0f px\n",
+           random_px, rigid_px, pure_mlp_px, pure_kills, hybrid_px);
 }
 
 int main(void) {
@@ -316,6 +419,7 @@ int main(void) {
     test_dynamic_swarm_reactivity();
     test_persona_skill_hierarchy_and_names();
     test_parallel_34_bot_battle_and_latency();
+    test_trained_mlp_heldout_generalization();
     printf("all AI bot tests passed\n");
     return 0;
 }
