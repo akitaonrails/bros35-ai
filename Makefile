@@ -67,10 +67,10 @@ GENFLAGS := -O1 -fno-strict-aliasing -Wno-return-type -Wno-unused-label -fvisibi
 GEN_SRC  := $(wildcard $(GEN)/main/*.c) $(wildcard $(GEN)/subsdk0/*.c) $(wildcard $(GEN)/sdk/*.c)
 GEN_OBJ  := $(patsubst %.c,$(B)/obj/%.o,$(patsubst $(GEN)/%,%,$(GEN_SRC))) $(B)/obj/tools/gamelib_entry.o
 PLATSRC  := $(if $(filter android,$(PLATFORM)),linux,$(PLATFORM))  # (Android: the Linux layer, with its #ifdefs)
-RT_SRC   := $(wildcard runtime/*.c) $(wildcard runtime/hle/*.c) $(wildcard runtime/services/*.c) $(wildcard runtime/net/*.c) \
+RT_SRC   := $(wildcard runtime/*.c) $(wildcard runtime/hle/*.c) $(wildcard runtime/services/*.c) $(wildcard runtime/match/*.c) \
             $(wildcard runtime/nvn/*.c) $(wildcard runtime/nvn/maxwell/*.c) runtime/platform/$(strip $(PLATSRC)).c \
             $(if $(filter windows,$(PLATFORM)),,runtime/platform/posix.c)  # (what macOS and Linux share)
-RT_HDRS  := $(wildcard runtime/*.h) $(wildcard runtime/platform/*.h) $(wildcard runtime/nvn/*.h) $(wildcard runtime/net/*.h) \
+RT_HDRS  := $(wildcard runtime/*.h) $(wildcard runtime/platform/*.h) $(wildcard runtime/nvn/*.h) $(wildcard runtime/match/*.h) \
             $(wildcard runtime/nvn/maxwell/*.h) $(wildcard runtime/nvn/vulkan/*.h) $(wildcard runtime/ui/*.h)
 UI_SRC   := $(wildcard runtime/ui/*.mm)
 UI_OBJ   := $(patsubst runtime/%.mm,$(B)/rt/%.o,$(UI_SRC))
@@ -88,14 +88,6 @@ LDFLAGS  := $(addprefix -L,$(sort $(SDL)/lib $(FFMPEG)/lib)) $(addprefix -Wl$(co
 # compiles the translated GLSL (runtime/nvn/vulkan)
 VULKAN   := $(or $(DEPS),/opt/homebrew)
 OSFLAGS  := -Wno-nullability-completeness  # (Vulkan Memory Allocator's header with Apple clang)
-# (online play: OpenSSL linked in statically, as on Windows and Linux - build/deps' or Homebrew's openssl@3. Without it
-# the game's TLS service refuses every connection, a bros35 server's plain one too: online error 2306-0502, 2026-11-27)
-MAC_SSL  ?= $(firstword $(wildcard $(if $(DEPS),$(DEPS)/lib/libssl.a) /opt/homebrew/opt/openssl@3/lib/libssl.a \
-                /usr/local/opt/openssl@3/lib/libssl.a))
-ifneq ($(MAC_SSL),)
-OSFLAGS  += -DHAVE_OPENSSL -I$(dir $(MAC_SSL))../include
-LDFLAGS  += $(MAC_SSL) $(dir $(MAC_SSL))libcrypto.a
-endif
 DEPINC   += -I$(VULKAN)/include
 LDFLAGS  += $(if $(filter $(VULKAN)/lib,$(SDL)/lib $(FFMPEG)/lib),,-L$(VULKAN)/lib -Wl$(comma)-rpath$(comma)$(VULKAN)/lib) \
             -lvulkan -lshaderc_shared
@@ -140,13 +132,9 @@ endif
 GENFLAGS += $(GENARCH) -fPIC
 OSFLAGS  := -Wno-format -Wno-nullability-completeness  # (%llx for uint64_t, which is unsigned long here: the same size; VMA)
 SHADERC  ?= $(if $(wildcard $(if $(DEPS),$(DEPS)/lib/libshaderc_shared.so) /usr/lib/$(ARCH)-linux-gnu/libshaderc_shared.so /usr/lib/libshaderc_shared.so),-lshaderc_shared,-lshaderc)
-SSL_LIBS ?= $(if $(wildcard $(if $(DEPS),$(DEPS)/lib/libssl.a) /usr/lib/$(ARCH)-linux-gnu/libssl.a /usr/lib/libssl.a),-l:libssl.a -l:libcrypto.a,-lssl -lcrypto)
 # -rdynamic: crash backtraces name host functions (runtime/platform/linux.c)
 LDFLAGS  := -fuse-ld=lld -rdynamic $(if $(DEPS),-L$(DEPS)/lib) -lSDL3 -lavformat -lavcodec -lavutil -lswscale \
-            -lvulkan $(SHADERC) $(SSL_LIBS) -lpthread -ldl -lm
-# (online play: runtime/net, runtime/services/ssl.c; Ubuntu's libssl-dev, linked in statically as on Windows - the
-# AppImage doesn't depend on the system's OpenSSL version; the trusted roots come from the usual bundle files)
-OSFLAGS  += -DHAVE_OPENSSL
+            -lvulkan $(SHADERC) -lpthread -ldl -lm
 BACKEND_SRC := $(wildcard runtime/nvn/vulkan/*.c) $(wildcard runtime/nvn/vulkan/*.cpp)
 BACKEND_OBJ := $(patsubst runtime/%.cpp,$(B)/rt/%.o,$(patsubst runtime/%.c,$(B)/rt/%.o,$(BACKEND_SRC)))
 IMGUI_OBJ += $(B)/imgui/imgui_impl_vulkan.o
@@ -157,13 +145,12 @@ GAMELIB_SHARED := -shared
 else
 EXE      := $(B)/bros35.exe
 DEPINC   := $(if $(DEPS),-I$(DEPS)/include)
-OSFLAGS  := -D_FILE_OFFSET_BITS=64 -D_POSIX_THREAD_SAFE_FUNCTIONS -D_CRT_RAND_S -DWIN32_LEAN_AND_MEAN -DNOMINMAX \
-            -DHAVE_OPENSSL  # (online play: OpenSSL linked in statically, MSYS2's mingw-w64-ucrt-x86_64-openssl)
+OSFLAGS  := -D_FILE_OFFSET_BITS=64 -D_POSIX_THREAD_SAFE_FUNCTIONS -D_CRT_RAND_S -DWIN32_LEAN_AND_MEAN -DNOMINMAX
 GENARCH  ?= -march=x86-64-v3  # AVX2 + FMA for the lifted FP/SIMD code (simd.h); x86-64-v2 at setup without them
 GENFLAGS += -D_FILE_OFFSET_BITS=64 $(GENARCH)
 LDFLAGS  := -fuse-ld=lld -Wl,--stack,16777216 $(if $(DEPS),-L$(DEPS)/lib) -lSDL3 -lavformat -lavcodec -lavutil -lswscale \
             -lvulkan-1 -lwinmm -lole32 -lshell32 -lcomdlg32 -luuid -lshaderc_shared -lcfgmgr32 \
-            -l:libssl.a -l:libcrypto.a -lws2_32 -lcrypt32 -lbcrypt -luser32 -ladvapi32 \
+            -lws2_32 -lbcrypt -luser32 -ladvapi32 \
             $(if $(CONSOLE),,-Wl$(comma)--subsystem$(comma)windows)  # no console window, dev builds too (CONSOLE=1: one)
 BACKEND_SRC := $(wildcard runtime/nvn/vulkan/*.c) $(wildcard runtime/nvn/vulkan/*.cpp)
 BACKEND_OBJ := $(patsubst runtime/%.cpp,$(B)/rt/%.o,$(patsubst runtime/%.c,$(B)/rt/%.o,$(BACKEND_SRC)))
@@ -208,10 +195,6 @@ endif
 GAMELIB_ID := $(shell (cat $(GAMELIB_SRCS); echo '$(GENFLAGS)') | (shasum -a 256 2>/dev/null || sha256sum) | cut -c1-16)
 
 RT_OBJ   := $(patsubst runtime/%.c,$(B)/rt/%.o,$(RT_SRC))
-# bros35-server's core (server/, docs/server.md), also inside the game: its bot matches play on it
-# (runtime/net/localnex.c)
-SRV_SRC  := $(filter-out server/main.c,$(wildcard server/*.c))
-SRV_OBJ  := $(patsubst server/%.c,$(B)/srv/%.o,$(SRV_SRC))
 RTFLAGS  := -O2 -g -fno-strict-aliasing -Wall -Wno-unused-function -Iruntime -Iruntime/nvn -Ithird_party/vma $(DEPINC) $(OSFLAGS) $(WINDOWFLAG)
 CXXFLAGS := -O2 -g -std=c++17 -I$(IMGUI) -I$(IMGUI)/backends -Iruntime -Iruntime/nvn -Ithird_party/vma $(DEPINC) $(WINDOWFLAG)
 $(B)/rt/nup.o: RTFLAGS += $(NUP_FLAGS)
@@ -246,11 +229,6 @@ $(B)/rt/%.o: runtime/%.c $(RT_HDRS)
 	@mkdir -p $(dir $@)
 	$(CC) $(RTFLAGS) -c $< -o $@
 
-$(B)/srv/%.o: server/%.c $(wildcard server/*.h) runtime/net/nexwire.h
-	@mkdir -p $(dir $@)
-	$(CC) -O2 -g -std=gnu11 -Wall -Wextra $(OSFLAGS) -c $< -o $@
-$(B)/rt/net/localnex.o: server/server.h
-
 # SMAA (third_party/smaa, MIT): the reference shader as a C string for runtime/nvn/smaa_data.c (both backends build
 # their passes from it); the non-ASCII bytes in its comments become '?', and its CRLF line ends plain LF (a CR left in
 # the string literals ends them early on macOS clang)
@@ -282,7 +260,7 @@ endif
 # linked to a temp file, then renamed over: a copy of the game still running keeps its (old) file - relinking in
 # place gets running copies killed by macOS (code signature of the changed pages). The temp file keeps the real name
 # (in a folder of its own): on Windows the import library records the name the game code library loads it by.
-$(EXE): $(RT_OBJ) $(SRV_OBJ) $(BACKEND_OBJ) $(UI_OBJ) $(IMGUI_OBJ)
+$(EXE): $(RT_OBJ) $(BACKEND_OBJ) $(UI_OBJ) $(IMGUI_OBJ)
 	@mkdir -p $(dir $@)link
 	$(CXX) -o $(dir $@)link/$(notdir $@) $^ $(LDFLAGS)
 	mv -f $(dir $@)link/$(notdir $@) $@
@@ -316,7 +294,7 @@ gen:
 gen-objs: $(GEN_OBJ)
 
 # Runtime objects only (no generated code, no link): quick compile check
-runtime-objs: $(RT_OBJ) $(SRV_OBJ) $(BACKEND_OBJ) $(UI_OBJ)
+runtime-objs: $(RT_OBJ) $(BACKEND_OBJ) $(UI_OBJ)
 
 $(B)/rt/platform/windows_rc.o: runtime/platform/windows.rc docs/icon/icon.ico runtime/platform/windows.manifest
 	@mkdir -p $(dir $@)
@@ -414,22 +392,17 @@ appimages:
 	tools/linux/appimage.sh x86_64
 	tools/linux/appimage.sh aarch64
 
-# bros35-server: the online server players' games can play on (docs/server.md). Plain C with no libraries besides
-# the system's, so it also builds on its own anywhere: cc -O2 -std=gnu11 -DNEXWIRE_CODEC_ONLY server/*.c
-# runtime/net/nexwire.c -lpthread -lm (Windows: -lws2_32 -lbcrypt).
-SERVER_SRC := $(wildcard server/*.c) runtime/net/nexwire.c
-SERVER_EXE := $(B)/server/bros35-server$(if $(filter windows,$(PLATFORM)),.exe)
-SERVER_LIBS := $(if $(filter windows,$(PLATFORM)),-static -lws2_32 -lbcrypt,-lpthread -lm)
-server: $(SERVER_EXE)
-$(SERVER_EXE): $(SERVER_SRC) $(wildcard server/*.h) runtime/net/nexwire.h
-	@mkdir -p $(dir $@)
-	$(CC) -O2 -g -std=gnu11 -Wall -Wextra -DNEXWIRE_CODEC_ONLY $(SERVER_SRC) -o $@ $(SERVER_LIBS)
+MATCH_TEST_SRC := runtime/match/nexwire.c runtime/match/match_util.c runtime/match/match_ws.c \
+                  runtime/match/match_ranking.c runtime/match/match_nex.c runtime/match/match_session.c \
+                  runtime/match/match_bots.c runtime/match/match_host.c
 
 check: $(EXE)
 	@mkdir -p $(B)/tests
 	$(CC) -Wall -Wextra -Iruntime tools/test_launcher_cli.c runtime/launcher_cli.c -o $(B)/tests/test_launcher_cli
 	$(CC) -O2 -pthread -Wno-format -Iruntime tools/test_condvar.c -o $(B)/tests/test_condvar
+	$(CC) -O2 -pthread -Wall -Wextra -DMATCH_STANDALONE_TEST -Iruntime tools/test_local_match.c $(MATCH_TEST_SRC) -o $(B)/tests/test_local_match -lm
 	$(B)/tests/test_condvar
+	$(B)/tests/test_local_match
 	python3 tools/test_recomplauncher.py --exe $(EXE) --parser $(B)/tests/test_launcher_cli -v
 
-.PHONY: dmg all gen gen-helper gen-objs runtime-objs deps deps-windows app dist appimage appimages server check
+.PHONY: dmg all gen gen-helper gen-objs runtime-objs deps deps-windows app dist appimage appimages check

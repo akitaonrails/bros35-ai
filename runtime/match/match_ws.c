@@ -1,0 +1,225 @@
+// Local loopback WebSocket framing & async writer for the Switch binary's NEX and Eagle sessions.
+#include "match_internal.h"
+
+#include <ctype.h>
+
+#define QUEUE_MAX (4u << 20)
+#define MSG_MAX   (1u << 20)
+
+typedef struct Msg { struct Msg *next; size_t n; uint8_t d[]; } Msg;
+
+struct WsConn {
+    hsock s;
+    pthread_mutex_t lk;
+    pthread_cond_t cv;
+    Msg *head, *tail;
+    size_t queued;
+    bool closing, broken;
+    _Atomic int refs;
+    pthread_t writer;
+    bool writer_on;
+    WsReader rd;
+};
+
+static bool send_all(hsock s, const uint8_t *p, size_t n) {
+    while (n) {
+        int k = (int)send(s, (const char *)p, (int)(n > 65536 ? 65536 : n), SEND_FLAGS);
+        if (k <= 0) return false;
+        p += k, n -= (size_t)k;
+    }
+    return true;
+}
+
+static void *writer_thread(void *arg) {
+    WsConn *c = arg;
+    pthread_mutex_lock(&c->lk);
+    for (;;) {
+        while (!c->head && !c->closing && !c->broken) pthread_cond_wait(&c->cv, &c->lk);
+        if (c->broken || !c->head) break;
+        Msg *m = c->head;
+        c->head = m->next;
+        if (!c->head) c->tail = NULL;
+        c->queued -= m->n;
+        pthread_mutex_unlock(&c->lk);
+        bool ok = send_all(c->s, m->d, m->n);
+        free(m);
+        pthread_mutex_lock(&c->lk);
+        if (!ok) { c->broken = true; break; }
+    }
+    while (c->head) {
+        Msg *m = c->head;
+        c->head = m->next;
+        free(m);
+    }
+    c->tail = NULL, c->queued = 0;
+    bool broken = c->broken;
+    pthread_mutex_unlock(&c->lk);
+    if (broken) shutdown(c->s, SHUT_BOTH);
+    return NULL;
+}
+
+static void set_recv_timeout(hsock s, int seconds) {
+#ifdef _WIN32
+    DWORD rt = (DWORD)seconds * 1000;
+    setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, (const char *)&rt, sizeof rt);
+#else
+    struct timeval rt = {seconds, 0};
+    setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &rt, sizeof rt);
+#endif
+}
+
+WsConn *ws_conn_start(hsock s) {
+    WsConn *c = calloc(1, sizeof *c);
+    c->s = s;
+    pthread_mutex_init(&c->lk, NULL);
+    pthread_cond_init(&c->cv, NULL);
+    c->refs = 1;
+    int one = 1;
+    setsockopt(s, IPPROTO_TCP, TCP_NODELAY, (const char *)&one, sizeof one);
+    set_recv_timeout(s, 15);
+#ifdef _WIN32
+    DWORD st = 15000;
+    setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, (const char *)&st, sizeof st);
+#else
+    struct timeval st = {15, 0};
+    setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, &st, sizeof st);
+#endif
+#ifdef SO_NOSIGPIPE
+    setsockopt(s, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof one);
+#endif
+    ws_reader_init(&c->rd, false);
+    c->writer_on = pthread_create(&c->writer, NULL, writer_thread, c) == 0;
+    if (!c->writer_on) c->broken = true;
+    return c;
+}
+
+void ws_conn_ref(WsConn *c) { atomic_fetch_add(&c->refs, 1); }
+void ws_conn_unref(WsConn *c) {
+    if (!c || atomic_fetch_sub(&c->refs, 1) != 1) return;
+    ws_reader_free(&c->rd);
+    pthread_mutex_destroy(&c->lk);
+    pthread_cond_destroy(&c->cv);
+    free(c);
+}
+
+static void enqueue(WsConn *c, Msg *m) {
+    pthread_mutex_lock(&c->lk);
+    if (c->closing || c->broken) {
+        pthread_mutex_unlock(&c->lk);
+        free(m);
+        return;
+    }
+    if (c->queued + m->n > QUEUE_MAX) {
+        c->broken = true;
+        pthread_cond_signal(&c->cv);
+        pthread_mutex_unlock(&c->lk);
+        free(m);
+        shutdown(c->s, SHUT_BOTH);
+        return;
+    }
+    m->next = NULL;
+    if (c->tail) c->tail->next = m;
+    else c->head = m;
+    c->tail = m;
+    c->queued += m->n;
+    pthread_cond_signal(&c->cv);
+    pthread_mutex_unlock(&c->lk);
+}
+
+static void send_frame(WsConn *c, int opcode, const void *d, size_t n) {
+    Msg *m = malloc(sizeof *m + n + 10);
+    m->n = ws_frame(m->d, opcode, d, n);
+    enqueue(c, m);
+}
+
+void ws_conn_send(WsConn *c, const void *d, size_t n) { send_frame(c, 2, d, n); }
+void ws_conn_send_close(WsConn *c) {
+    static const uint8_t bye[2] = {0x03, 0xE8};
+    send_frame(c, 8, bye, sizeof bye);
+}
+
+void ws_conn_end(WsConn *c) {
+    pthread_mutex_lock(&c->lk);
+    c->closing = true;
+    pthread_cond_signal(&c->cv);
+    pthread_mutex_unlock(&c->lk);
+    if (c->writer_on) pthread_join(c->writer, NULL);
+    shutdown(c->s, SHUT_BOTH);
+    sock_close(c->s);
+}
+
+static bool header(const char *req, const char *name, char *out, size_t n) {
+    size_t nl = strlen(name);
+    for (const char *line = strstr(req, "\r\n"); line && line[2]; line = strstr(line + 2, "\r\n")) {
+        const char *h = line + 2;
+        size_t i = 0;
+        while (i < nl && h[i] && tolower((unsigned char)h[i]) == tolower((unsigned char)name[i])) i++;
+        if (i < nl || h[nl] != ':') continue;
+        h += nl + 1;
+        while (*h == ' ') h++;
+        size_t k = 0;
+        while (h[k] && h[k] != '\r' && k + 1 < n) out[k] = h[k], k++;
+        out[k] = 0;
+        return true;
+    }
+    return false;
+}
+
+bool ws_conn_accept(WsConn *c, char *path, size_t pn) {
+    char req[4096];
+    size_t n = 0;
+    while (n < sizeof req - 1) {
+        int k = (int)recv(c->s, req + n, (int)(sizeof req - 1 - n), 0);
+        if (k <= 0) return false;
+        n += (size_t)k;
+        req[n] = 0;
+        char *end = strstr(req, "\r\n\r\n");
+        if (!end) continue;
+        size_t used = (size_t)(end + 4 - req);
+        end[2] = 0;
+        char key[128] = "", proto[64] = "", p[256] = "";
+        if (strncmp(req, "GET ", 4) || !header(req, "Sec-WebSocket-Key", key, sizeof key)) return false;
+        sscanf(req + 4, "%255s", p);
+        snprintf(path, pn, "%s", p);
+        if (header(req, "Sec-WebSocket-Protocol", proto, sizeof proto)) {
+            char *comma = strchr(proto, ',');
+            if (comma) *comma = 0;
+        }
+        char cat[256];
+        snprintf(cat, sizeof cat, "%s258EAFA5-E914-47DA-95CA-C5AB0DC85B11", key);
+        uint8_t sha[20];
+        sha1(cat, strlen(cat), sha);
+        char accept[40];
+        base64(sha, 20, accept, sizeof accept, false);
+        char resp[400];
+        int rl = snprintf(resp, sizeof resp,
+                          "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                          "Sec-WebSocket-Accept: %s\r\n%s%s%s\r\n",
+                          accept, proto[0] ? "Sec-WebSocket-Protocol: " : "", proto, proto[0] ? "\r\n" : "");
+        Msg *m = malloc(sizeof *m + (size_t)rl);
+        m->n = (size_t)rl;
+        memcpy(m->d, resp, (size_t)rl);
+        enqueue(c, m);
+        if (n > used) ws_reader_feed(&c->rd, req + used, n - used);
+        set_recv_timeout(c->s, 90);
+        return true;
+    }
+    return false;
+}
+
+bool ws_conn_recv(WsConn *c, const uint8_t **d, size_t *n) {
+    for (;;) {
+        int op;
+        if (ws_reader_next(&c->rd, &op, d, n)) {
+            if (op == 8) return false;
+            if (op == 9) { send_frame(c, 10, *d, *n); continue; }
+            if (op == 1 || op == 2) return true;
+            continue;
+        }
+        if (c->rd.len > MSG_MAX || c->rd.msg_len > MSG_MAX) return false;
+        char buf[8192];
+        int k = (int)recv(c->s, buf, sizeof buf, 0);
+        if (k <= 0) return false;
+        ws_reader_feed(&c->rd, buf, (size_t)k);
+    }
+}

@@ -2,8 +2,11 @@
 // 2021-03-31; these let the game start without them. Each returns what a console without the service would, or
 // success where the game only needs the call to work.
 #include "hle.h"
-#include "net/online.h"
-#include "settings.h"
+#ifdef _WIN32
+#include <winsock2.h>
+#else
+#include <arpa/inet.h>
+#endif
 
 // nn::ngc::ProfanityFilter: Initialize mounts the console's word list (system data), which a PC doesn't have, and
 // the SDK aborts when that fails. The game checks other players' names with it (online play only): with nothing
@@ -19,21 +22,11 @@ HLE_FUNC("_ZN2nn3ngc15ProfanityFilter8FinalizeEv", ngc_finalize) { c->x[0] = 0; 
 // set, to the bot matches' own server on this computer (runtime/net/online.h) - so the request is always accepted.
 // (HandleNetworkRequestErrorResult, which on a console shows the system's connection error, and the rest keep their
 // "not available" answer for when that changes.)
-#define NIFM_RESULT_NOT_AVAILABLE (110u | (3400u << 9))  // (nifm module 110: 2110-3400, "not connected")
+#define NIFM_RESULT_NOT_AVAILABLE (110u | (3400u << 9))
 static bool net_online(void) { return true; }
-static const char *net_where(void) {
-    static char s[160];
-    // (a server of the player's own isn't named: it may be their home's address, and logs go into bug reports)
-    static const char *const bots[] = {"Auto", "Always", "Never"};
-    bool dflt = !strcmp(g_settings.online_server, ONLINE_SERVER_DEFAULT);
-    if (!online_server_set()) snprintf(s, sizeof s, "bot matches on this computer (no bros35 server set)");
-    else snprintf(s, sizeof s, "%s%s (Bot matches %s, Wait for players %d s)",
-                  dflt ? "the default bros35 server " : "a bros35 server the player set", dflt ? ONLINE_SERVER_DEFAULT : "",
-                  bots[(unsigned)g_settings.bot_matches < 3 ? g_settings.bot_matches : 0], g_settings.match_wait);
-    return s;
-}
+
 HLE_FUNC("_ZN2nn4nifm10InitializeEv", nifm_initialize) {
-    LOG("[net] network: online play on %s\n", net_where());
+    LOG("[net] network: local offline 35-player AI mode\n");
     c->x[0] = 0;
 }
 HLE_FUNC("_ZN2nn4nifm18IsNetworkAvailableEv", nifm_available) { c->x[0] = net_online(); }
@@ -57,11 +50,11 @@ HLE_FUNC("_ZN2nn4nifm22GetCurrentProxySettingEPNS0_12ProxySettingE", nifm_proxy)
     if (c->x[0]) ST8(c->x[0], 0);
     c->x[0] = 0;
 }
-// this PC's address on the way out (the game reports it for peer-to-peer setups)
+// Loopback address for the game's local session query.
 HLE_FUNC("_ZN2nn4nifm26GetCurrentPrimaryIpAddressEP7in_addr", nifm_ip) {
-    uint32_t ip = net_online() ? net_local_ipv4() : 0;
+    uint32_t ip = htonl(0x7F000001);
     if (c->x[0]) ST32(c->x[0], ip);
-    c->x[0] = ip ? 0 : NIFM_RESULT_NOT_AVAILABLE;
+    c->x[0] = 0;
 }
 
 // nn::err: the console's error screen (a system applet, which a PC doesn't have: the game would wait for it forever).

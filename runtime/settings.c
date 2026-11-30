@@ -30,9 +30,6 @@ Settings g_settings = {
     .hd_rumble = true,
     .check_updates = true,
     .player_name = "Player",
-    .online_server = ONLINE_SERVER_DEFAULT,
-    .bot_matches = BOTS_AUTO,
-    .match_wait = MATCH_WAIT_DEFAULT,
     .discord = true,
     .deadzone = {0.05f, 0.05f},
     .movie_audio = true,
@@ -346,19 +343,9 @@ void settings_load(void) {
         else if (!strcmp(key, "check_updates")) g_settings.check_updates = atoi(val) != 0;
         // ("enemies": the Enemies setting, gone 2026-11-27 - an old line is dropped at the next save)
         // (nextendo_app_id: Nextendo Network's, gone 2026-11-27 - an older file's is passed over)
-        else if (!strcmp(key, "bot_matches"))
-            g_settings.bot_matches = !strcmp(val, "always") ? BOTS_ALWAYS : !strcmp(val, "players") ? BOTS_PLAYERS
-                                                                                            : BOTS_AUTO;  // (and "never")
-        else if (!strcmp(key, "lobby_wait") || !strcmp(key, "match_wait")) {  // (match_wait: until 2026-11-28)
-            int w = atoi(val);
-            if (key[0] == 'm' && w == 60) w = MATCH_WAIT_DEFAULT;  // (the old default, saved in every file: settings.h)
-            g_settings.match_wait = w < 1 ? MATCH_WAIT_DEFAULT : w > 300 ? 300 : w;
-        }
-        else if (!strcmp(key, "online_server")) {
-            snprintf(g_settings.online_server, sizeof g_settings.online_server, "%s", val);
-            for (char *p = g_settings.online_server; *p; p++)  // (one token: no spaces or control characters)
-                if ((unsigned char)*p <= ' ') { *p = 0; break; }
-        }
+        // (online_server / bot_matches / lobby_wait / match_wait: online multiplayer settings, removed)
+        else if (!strcmp(key, "bot_matches") || !strcmp(key, "lobby_wait") || !strcmp(key, "match_wait") ||
+                 !strcmp(key, "online_server")) {}
         else if (!strcmp(key, "player_name")) {
             snprintf(g_settings.player_name, sizeof g_settings.player_name, "%s", val);
             settings_fix_player_name(g_settings.player_name, sizeof g_settings.player_name);
@@ -455,10 +442,6 @@ static void write_settings(void *o) {
     put(o, "menu_tip_seen = %d\n", g_settings.menu_tip_seen);
     put(o, "check_updates = %d\n", g_settings.check_updates);
     put(o, "player_name = %s\n", g_settings.player_name);
-    put(o, "online_server = %s\n", g_settings.online_server);
-    put(o, "bot_matches = %s\n", g_settings.bot_matches == BOTS_ALWAYS ? "always" :
-                                 g_settings.bot_matches == BOTS_PLAYERS ? "players" : "auto");
-    put(o, "lobby_wait = %d\n", g_settings.match_wait);
     bind_settings_save(put, o);
 }
 

@@ -253,8 +253,7 @@ static void json_escape(char *out, size_t cap, const char *s) {
 // ------------------------------------------------------------------ the status
 extern int g_start_screen;  // (runtime/hle/game.c)
 bool game_in_play(void);    // (runtime/hle/game.c: a course takes input)
-bool bots_battle_presence(int *left, int *kos, bool *watching, bool *over);  // (runtime/net/bots.c)
-bool local_match_active(void);  // (runtime/net/localnex.c: this online session's battles are against bots here)
+bool bots_battle_presence(int *left, int *kos, bool *watching, bool *over);  // (runtime/match/guest_tiles.c)
 #define PRACTICE_SETTINGS 0xe00498u  // (main: Course Practice's course select - its +0x4 the course, 0-31: 1-1 to 8-4)
 
 // details, state and the players still in (Discord's "(12 of 35)"; -1: none)
@@ -271,7 +270,7 @@ static void status_now(char *details, char *state, size_t cap, int *party) {
         practice_ms = 0;
     } else if (battle) {
         if (game_in_play()) played = true;
-        snprintf(details, cap, "%s", local_match_active() ? "35-Player Battle vs. bots" : "35-Player Battle");
+        snprintf(details, cap, "35-Player Battle vs. AI");
         if (over) snprintf(state, cap, "Results");
         else if (watching) snprintf(state, cap, "Knocked out, watching");
         else if (!played) snprintf(state, cap, "Starting");

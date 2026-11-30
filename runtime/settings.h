@@ -6,21 +6,6 @@
 enum { ASPECT_UNLOCKED = 0, ASPECT_ORIGINAL = 1 };
 // The player's name (Settings.player_name): at most as many characters as a Switch nickname, 10
 #define PLAYER_NAME_MAX 10
-// The bros35 server 35-Player Battle plays on unless the player sets another (Settings.online_server; the menu's
-// Reset server puts this back): the user's own on Google Cloud (server/cloud/DEPLOY.md; 2026-11-27, before that
-// their Raspberry Pi at home)
-#define ONLINE_SERVER_DEFAULT "34.66.199.179"
-// Bot matches (Settings.bot_matches; runtime/net/localnex.c local_match_decide): where 35-Player Battle plays when a
-// bros35 server is set - Auto: the server (its lobby, then its bots), bots on this computer only when the server can't
-// be reached; Always: bots on this computer; Players only: the server, no bots. (Until 2026-11-28 Auto went to the
-// server only when someone was waiting there - two players on Auto never met - and Never was always the server: the
-// two merged into this Auto then - user. "never" in an older bros35.ini reads as Auto.)
-enum { BOTS_AUTO = 0, BOTS_ALWAYS = 1, BOTS_PLAYERS = 2 };
-// Wait for players (Settings.match_wait): how long the player waits for others on the bros35 server before its bots
-// fill the empty places, in seconds (the server reads it from the game's login: server/nex.c login_wait)
-// (30 s since 2026-11-28, 60 before - user. bros35.ini's "lobby_wait"; its older "match_wait" line is read too, its
-// 60 - the old default, in every file saved since - as the new default)
-#define MATCH_WAIT_DEFAULT 30
 // Where the HUD's side pieces go in a window wider than 16:9 (runtime/nvn/vulkan/exec.c hud_side): the window's
 // edges, a 21:9 frame's (on 32:9: nearer the middle), or the middle 16:9 as the game draws them
 enum { HUD_EDGES = 0, HUD_21_9 = 1, HUD_MIDDLE = 2 };
@@ -169,11 +154,6 @@ typedef struct {
     int gc_prev_scheme;  // the game's control scheme before the GameCube layout made it Classic (-1: none to restore)
     bool menu_tip_seen;  // the start screen's one-time "how to open the menu" note was shown (first PLAY ever)
     bool check_updates;  // the start screen asks GitHub for a newer release (runtime/update.c; Settings > Prelaunch)
-    char online_server[128];  // host[:port] of the bros35 server (bros35-server, docs/server.md) 35-Player Battle plays
-                              // on (runtime/net/online.h); ONLINE_SERVER_DEFAULT unless changed. Empty: a match
-                              // against 34 bots on this computer (runtime/net/localnex.c)
-    int bot_matches;  // BOTS_*: with a bros35 server set, whether a battle plays there or against bots here
-    int match_wait;   // seconds the player waits for others on the bros35 server before bots fill the rest
     char player_name[40];  // the profile's nickname the game shows (runtime/services/acc.c): up to PLAYER_NAME_MAX
                            // characters, UTF-8; "Player" by default
     bool discord;        // the Discord app on this computer shows the game on the player's profile: the world, the item

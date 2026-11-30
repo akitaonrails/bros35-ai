@@ -23,16 +23,16 @@ Goal: Transform `bros35` into a clean, self-contained **single-player Super Mari
 - [x] Add `make check` target running headless C and Python test suites cleanly.
 - **Verification Gate:** `rm -rf build && make -j8 && make check` + `test_simd.py` pass with 0 errors and 0 warnings.
 
-### Milestone 2: Unwire & Delete All Online Multiplayer Code — **IN PROGRESS**
-- [ ] Delete standalone server & deployment files: `server/main.c`, `server/cloud/`, `server/linux/`, `server/probe.py`, `docs/server.md`, and the `Makefile` `server` target.
-- [ ] Delete remote server client & ghost-sharing subsystems: `runtime/net/online.c`, `runtime/net/online.h`, `server/ghosts.c`, `server/habits.c`, HTTP `/status`/`/runs`/`/habits`/`/ranking` endpoints in `server/conn.c`, and background upload/download threads in `runtime/net/localnex.c`.
-- [ ] Remove OpenSSL dependency (`-DHAVE_OPENSSL`, `-lssl`, `-lcrypto`) and simplify `runtime/services/ssl.c` to a clean plain-socket passthrough for the Switch binary's local loopback session.
-- [ ] Remove online server UI & settings (`online_server`, `Reset server`, `Bot matches: Auto/Always/Players only`, `Wait for players`) from `runtime/settings.*`, `runtime/ui/menu.mm`, `runtime/hle/offline.c`, `runtime/discord.c`, and `recomplauncher.json`.
-- [ ] Consolidate the remaining local 1-human + 34-bot loopback protocol harness into a clean, minimal module (`runtime/match/`) with local Coin Ranking (`ranking.txt`) preserved.
-- [ ] Add unit tests (`tools/test_local_match.c`) covering NEX/Eagle wire codecs, local handshake, and local ranking persistence.
+### Milestone 2: Unwire & Delete All Online Multiplayer Code — **DONE**
+- [x] Delete standalone server & deployment files: `server/main.c`, `server/cloud/`, `server/linux/`, `server/probe.py`, `docs/server.md`, and the `Makefile` `server` target.
+- [x] Delete remote server client & ghost-sharing subsystems: `runtime/net/online.c`, `runtime/net/online.h`, `server/ghosts.c`, `server/habits.c`, HTTP `/status`/`/runs`/`/habits`/`/ranking` endpoints in `server/conn.c`, and background upload/download threads in `runtime/net/localnex.c`.
+- [x] Remove OpenSSL dependency (`-DHAVE_OPENSSL`, `-lssl`, `-lcrypto`) and simplify `runtime/services/ssl.c` to a clean plain-socket passthrough for the Switch binary's local loopback session.
+- [x] Remove online server UI & settings (`online_server`, `Reset server`, `Bot matches: Auto/Always/Players only`, `Wait for players`) from `runtime/settings.*`, `runtime/ui/menu.mm`, `runtime/hle/offline.c`, `runtime/discord.c`, and `recomplauncher.json`.
+- [x] Consolidate the remaining local 1-human + 34-bot loopback protocol harness into a clean, minimal module (`runtime/match/`) with local Coin Ranking (`ranking.txt`) preserved.
+- [x] Add unit tests (`tools/test_local_match.c`) covering NEX/Eagle wire codecs, local handshake, and local ranking persistence.
 - **Verification Gate:** Clean build with zero OpenSSL/remote-network symbols; `make check` including `test_local_match` passes.
 
-### Milestone 3: Parallel 34-Bot Local AI Engine & Amateur Personas — **PENDING**
+### Milestone 3: Parallel 34-Bot Local AI Engine & Amateur Personas — **IN PROGRESS**
 - [ ] Create `runtime/ai/` with clean module boundaries:
   - `ai_types.h`: structured ego-centric observation (`AiObs`), dynamic enemy threat descriptors (`AiEnemy`), macro-actions, roulette/target commands, and bot persona configs.
   - `ai_sim.c`: fast C SMB35 course + dynamic enemy-swarm physics arena (authentic 32-stage terrain profiles, pits, pipes, stairs, Goombas, Koopas, shells, Spinies, Piranhas, Bloopers, Lakitus, Hammer Bros, Podoboos, Bullet Bills, Cheep-Cheeps, Bowsers, `PopEnemy` spawning, coin roulette, countdown clock).

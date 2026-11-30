@@ -75,24 +75,12 @@ static void manager(Service *s, IpcReq *req, IpcResp *resp) {
         break;
     case 3: case 4: {  // LoadIdTokenCache(Deprecated)(out buffer) -> u32 size
         IpcBuf *b = out_buf(req, 0);
-        static char tok[4096];
-        // (a bros35 server and the local one take any; it carries the player's Wait for players for the server's
-        // lobby: server/nex.c login_wait)
-        bool ok = true;
-        // (";players=1": Bot matches: Players only - the server's lobby starts with real players only, no bots:
-        // server/nex.c login_players)
-        // (";id=": the player's secret id - the same account every session: runtime/net/online.c)
-        extern const char *online_player_id(void);
-        const char *pid = online_player_id();
-        snprintf(tok, sizeof tok, "bros35-match;wait=%d%s%s%s", g_settings.match_wait,
-                 g_settings.bot_matches == BOTS_PLAYERS ? ";players=1" : "", pid ? ";id=" : "", pid ? pid : "");
-        size_t n = ok ? strlen(tok) : 0;
+        static const char tok[] = "bros35-local";
+        size_t n = sizeof tok - 1;
         if (b && b->size) {
             memset((void *)(uintptr_t)b->addr, 0, b->size);
-            if (n && n < b->size) memcpy((void *)(uintptr_t)b->addr, tok, n);
+            if (n < b->size) memcpy((void *)(uintptr_t)b->addr, tok, n);
         }
-        if (!ok) resp->result = ACC_RESULT(280);
-        LOG("[acc] identity token %s (%zu bytes)\n", ok ? (b && n < b->size ? "given" : "too big for the buffer") : "not available", n);
         OUT(uint32_t, 0) = (uint32_t)n;
         resp_size(resp, 4);
         break;

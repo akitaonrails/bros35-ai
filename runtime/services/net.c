@@ -10,8 +10,7 @@
 
 #include "../hle.h"
 #include "../ipc.h"
-#include "../net/localnex.h"
-#include "../net/online.h"
+#include "../match/match_host.h"
 #include "net_fd.h"
 
 #ifdef _WIN32
@@ -679,14 +678,11 @@ static void bsd(Service *s, IpcReq *req, IpcResp *resp) {
         pthread_mutex_lock(&g_fd_lock);
         snprintf(f->host, sizeof f->host, "%s", name);
         pthread_mutex_unlock(&g_fd_lock);
-        {   // a bot match's servers (inside bros35, on this PC), or the bros35 server the player plays on: both
-            // are reached plain (no TLS). local_map_connect remaps the 10.53.53.x bot server to a localhost port;
-            // custom_server_map_connect sends the game's server and relay connections to the bros35 server's ports.
+        {   // 35-Player Battle connects exclusively to the in-process local AI loopback (127.0.0.1).
             uint32_t rip;
             uint16_t rport;
-            bool relay = a.sin_addr.s_addr == LOCAL_RELAY_IP;
-            if (relay && (local_match_active() || custom_server_active())) {
-                bots_relay_connecting();  // (a new match)
+            if (a.sin_addr.s_addr == LOCAL_RELAY_IP) {
+                bots_relay_connecting();
                 pthread_mutex_lock(&g_fd_lock);
                 f->relay = true;
                 pthread_mutex_unlock(&g_fd_lock);
@@ -697,12 +693,9 @@ static void bsd(Service *s, IpcReq *req, IpcResp *resp) {
                 pthread_mutex_lock(&g_fd_lock);
                 f->plain = true;
                 pthread_mutex_unlock(&g_fd_lock);
-            } else if (custom_server_map_connect(a.sin_addr.s_addr, a.sin_port, &rip, &rport)) {
-                if (!name[0]) snprintf(name, sizeof name, "bros35 server");
-                a.sin_addr.s_addr = rip, a.sin_port = rport;
-                pthread_mutex_lock(&g_fd_lock);
-                f->plain = true;
-                pthread_mutex_unlock(&g_fd_lock);
+            } else if (ntohl(a.sin_addr.s_addr) != 0x7F000001) {
+                reply(resp, -1, L_ENETUNREACH);
+                break;
             }
         }
         int r = connect(h, (struct sockaddr *)&a, sizeof a), e = 0;
@@ -838,25 +831,17 @@ SERVICE("nsd:u", nsd_u) { nsd(s, req, resp); }
 SERVICE("nsd:a", nsd_a) { nsd(s, req, resp); }
 
 // ---------------------------------------------------------------- sfdnsres: name lookups
-// The IPv4 addresses for host: Nintendo's online names go to the bros35 server (or this computer's); others are
-// looked up. Returns the count (0: not found)
+// Nintendo's online names redirect to the in-process local AI match host; external lookups are disabled.
 static int lookup(const char *host, uint32_t *ips, int max) {
-    char ip[64];
+    (void)max;
     struct in_addr lit;
     if (inet_pton(AF_INET, host, &lit) == 1) { ips[0] = lit.s_addr; return 1; }
-    if (online_redirect(host, ip, sizeof ip)) {
-        inet_pton(AF_INET, ip, &lit);
+    if (local_is_nintendo_host(host)) {
+        inet_pton(AF_INET, LOCAL_NEX_IP_TEXT, &lit);
         ips[0] = lit.s_addr;
-        return lit.s_addr ? 1 : 0;
+        return 1;
     }
-    struct addrinfo hints = {0}, *res = NULL;
-    hints.ai_family = AF_INET;
-    if (getaddrinfo(host, NULL, &hints, &res) || !res) return 0;
-    int n = 0;
-    for (struct addrinfo *a = res; a && n < max; a = a->ai_next)
-        if (a->ai_family == AF_INET) ips[n++] = ((struct sockaddr_in *)a->ai_addr)->sin_addr.s_addr;
-    freeaddrinfo(res);
-    return n;
+    return 0;
 }
 
 static void put_be32(uint8_t *p, uint32_t v) { p[0] = (uint8_t)(v >> 24), p[1] = (uint8_t)(v >> 16), p[2] = (uint8_t)(v >> 8), p[3] = (uint8_t)v; }
@@ -901,7 +886,7 @@ static void sfdnsres(Service *s, IpcReq *req, IpcResp *resp) {
         uint16_t port = (uint16_t)atoi(svc);
         char ipt[20];
         LOG("[net] lookup %s%s%s -> %s%s\n", res, svc[0] ? ":" : "", svc, n ? ip_text(ips[0], ipt) : "not found",
-            n && online_is_game_name(res) ? (custom_server_active() ? " (the bros35 server)" : " (bot matches on this computer)") : "");
+            n && local_is_nintendo_host(res) ? " (local AI match)" : "");
         for (int i = 0; i < n; i++) {
             remember_name(ips[i], res);
             if (port) g_port_ip[port / 64][port % 64] = ips[i];

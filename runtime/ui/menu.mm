@@ -725,76 +725,7 @@ static void tab_gameplay(void) {
             LOG("[settings] player name changed\n");
         }
     }
-    // (Enemies - Normal, Party, All Goombas... - was here: gone with its feature, user 2026-11-27)
-    opt_section("Online");
-    {   // the bros35 server 35-Player Battle plays on (bros35-server, docs/server.md; runtime/net/online.h). (Nextendo
-        // Network's sign-in and Bot matches were here until 2026-11-27: gone - user, "we have our own server")
-        static const char *const about =
-            "The server your 35-Player Battles are played on. It matches the players waiting there and fills the "
-            "empty places with its bots.\n\n"
-            "Any bros35 server works: enter its address, as host or host:port (port 42400 if left out).\n\n"
-            "Blank: every battle is against 34 bots on this computer, no internet needed.\n\n"
-            "Counts from the next battle.";
-        static char srv[sizeof g_settings.online_server];
-        if (!opt_text_editing("bros35 server")) snprintf(srv, sizeof srv, "%s", g_settings.online_server);
-        if (opt_text("bros35 server", srv, sizeof srv, "blank: bots on this computer", about)) {
-            char *p = srv;
-            while (*p == ' ') p++;
-            snprintf(g_settings.online_server, sizeof g_settings.online_server, "%s", p);
-            for (char *q = g_settings.online_server; *q; q++)
-                if ((unsigned char)*q <= ' ') { *q = 0; break; }
-            settings_save();
-            LOG("[settings] bros35 server %s\n", !g_settings.online_server[0] ? "cleared: bot matches on this computer"
-                                                 : !strcmp(g_settings.online_server, ONLINE_SERVER_DEFAULT) ? "set to the default"
-                                                                                                            : "set");
-        }
-        char d[300];
-        snprintf(d, sizeof d, "Puts the bros35 server back to the default one: %s.", ONLINE_SERVER_DEFAULT);
-        if (!strcmp(g_settings.online_server, ONLINE_SERVER_DEFAULT)) opt_disable_next();  // (already)
-        if (opt_button("Reset server", d)) {
-            snprintf(g_settings.online_server, sizeof g_settings.online_server, "%s", ONLINE_SERVER_DEFAULT);
-            settings_save();
-            LOG("[settings] bros35 server reset to the default\n");
-        }
-        // (runtime/net/localnex.c local_match_decide; back 2026-11-27 for the bros35 server: user)
-        // (Never: merged into Auto 2026-11-28 - user. settings.h)
-        static const char *const bot_names[] = {"Auto", "Always", "Players only"};
-        bool none = !g_settings.online_server[0];
-        if (none) opt_disable_next();
-        if (opt_choice("Bot matches", &g_settings.bot_matches, bot_names, 3, BOTS_AUTO,
-                       "Where your 35-Player Battles are played.\n\n"
-                       "AUTO\nEvery battle is on the server above. You wait in its lobby for other players (Wait "
-                       "for players), then its bots fill the empty places. If the server can't be reached, you play "
-                       "34 bots on this computer instead.\n\n"
-                       "ALWAYS\nEvery battle is against 34 bots on this computer. Starts at once, no internet "
-                       "needed.\n\n"
-                       "PLAYERS ONLY\nAs on Nintendo's servers: every battle is on the server, against real players "
-                       "only - no bots. After your wait, the battle starts with everyone in the lobby; the empty "
-                       "places are out at GO. Alone, you wait until someone joins. A battle with anyone on Players "
-                       "only has no bots, for everyone in it.\n\n"
-                       "These work with whichever bros35 server is entered above.", false))
-            settings_save();
-        {   // the player's wait for others in the server's lobby (sent in the game's login: server/nex.c login_wait)
-            static const int waits[] = {5, 10, 20, 30, 45, 60, 90};
-            static const char *const names[] = {"5 seconds", "10 seconds", "20 seconds", "30 seconds", "45 seconds",
-                                                "1 minute", "1.5 minutes"};
-            enum { NW = 7, DEFAULT_AT = 3 };  // (30 seconds: settings.h MATCH_WAIT_DEFAULT)
-            int wi = DEFAULT_AT;
-            for (int i = 0; i < NW; i++)
-                if (g_settings.match_wait >= waits[i]) wi = i;  // (a value from bros35.ini between two: the lower)
-            if (none || g_settings.bot_matches == BOTS_ALWAYS) opt_disable_next();
-            if (opt_choice("Wait for players", &wi, names, NW, DEFAULT_AT,
-                           "How long you wait in the server's lobby for other players. Then its bots fill the empty "
-                           "places and the battle starts.\n\n"
-                           "Players who join meanwhile play with you. With different waits in one lobby, the "
-                           "shortest one counts.\n\n"
-                           "Only for battles on the server: bots on this computer start at once.", false)) {
-                g_settings.match_wait = waits[wi];
-                settings_save();
-            }
-        }
-    }
-    // (Metroid Prime's Camera, Gyro aiming, Skip any cutscene and Suit colors are gone: user 2026-11-27)
+    // (Online server / lobby settings removed: all 35-Player Battles run locally against AI players)
 #ifndef __ANDROID__
     opt_section("Discord");
     {   // runtime/discord.c (issue #96)

@@ -10,59 +10,9 @@
 **bros35** runs *Super Mario Bros. 35* (Nintendo Switch, 2020) natively on Windows, macOS (Apple Silicon) and Linux,
 including the Steam Deck, with an experimental Android build. The game's code is statically recompiled from your own copy of the game.
 
-Nintendo shut the game's servers down on March 31, 2021. bros35 brings **35-Player Battle** back: against real players
-on a bros35 server, against 34 bots on your own computer, or both, and **Course Practice** works offline with every
-course open.
-
-Chat and news: the project's Discord server, https://discord.gg/RYY2vqNapH (bug reports and feature requests go on
-[Issues](https://github.com/gminustwo/bros35/issues), below).
+Nintendo shut the game's servers down on March 31, 2021. **bros35-ai** brings **35-Player Battle** back completely offline against **34 parallel local AI opponents** that play, stomp, spend coins, and react dynamically to enemy swarms like amateur human players, and **Course Practice** works offline with every course open.
 
 > **No game files are included.** You need your own copy of Super Mario Bros. 35 for Nintendo Switch, version 1.0.2.
-
-## How online play works
-
-Online play works out of the box: a public bros35 server is set by default. **Bot matches** (Settings > Gameplay >
-Online) decides where each 35-Player Battle is played and against whom:
-
-| Bot matches | Where the battle is | Who you play | When it starts | Internet |
-|---|---|---|---|---|
-| **Auto** (default) | On the server; on your computer only when the server can't be reached | Real players, with the server's bots in the empty places | When the lobby's wait runs out (30 seconds unless you change it) | Yes (without it: 34 bots on your computer) |
-| **Always** | On your computer | 34 bots | At once | Only to fetch the server's recorded runs every few hours and send it yours (not needed: without a connection the bots use the runs kept before, and yours go later) |
-| **Players only** | On the server | Real players only - the empty places are out at "GO!", as on Nintendo's servers | When the lobby's wait runs out, with at least 2 players | Yes |
-
-- **Wait for players** sets how long you wait in a server's lobby: see [Waiting for players](#waiting-for-players)
-  below.
-- If anyone in a lobby chose **Players only**, that battle has no bots, for everyone in it.
-- Any bros35 server works: enter its address in Settings > Gameplay > Online, or **Reset server** for the public
-  one. To run your own, see [Running a server](#running-a-server). Blank: every battle is against bots on your
-  computer.
-- **Course Practice** is always offline.
-
-### Waiting for players
-
-Each player picks a wait in Settings > Gameplay > Online (**Wait for players**: 5 seconds to 1.5 minutes, 30 seconds by
-default). A player's
-wait starts when they join the server's lobby, and the lobby starts its battle as soon as the **first** of its players'
-waits runs out - so nobody waits longer than they chose, and everyone who joined before then plays in that battle.
-
-| The lobby | The battle starts | The empty places |
-|---|---|---|
-| Real players on Auto | When the first player's wait runs out | The server's bots fill them |
-| Anyone in it on Players only | When the first wait runs out, once at least 2 players are in | Out at "GO!" - no bots |
-| Alone, on Players only | Not yet: you keep waiting on "Matching..." until someone joins (Cancel leaves) | - |
-| 34 real players | At once | - |
-
-For example, with one player on 30 seconds and one on 1 minute:
-
-| Who joins first | Second player joins | What happens |
-|---|---|---|
-| 30 s player, at 0:00 | 1 min player, at 0:20 | The 30 s wait runs out at 0:30: the battle starts with both. |
-| 1 min player, at 0:00 | 30 s player, at 0:10 | The 30 s wait runs out at 0:40: the battle starts with both. |
-| 1 min player, at 0:00 | 30 s player, at 0:45 | The minute runs out first, at 1:00: the battle starts with both. |
-| 30 s player, at 0:00 | 1 min player, at 0:35 | That lobby closed at 0:30; the second player opens a new one. |
-
-A player on **Auto** goes to the server only when someone is already waiting there, so they always join an open
-lobby; **Always** never waits - its battles against bots start at once.
 
 ## Reporting a problem
 
@@ -87,37 +37,10 @@ Discord or anywhere else - with its **Bug report** or **Feature request** form. 
 
 **Playing**
 
-- **35-Player Battle online** on a bros35 server: the players waiting there are matched together. A public server is
-  set by default; anyone can run their own ([docs/server.md](docs/server.md)) and enter its address in Settings >
-  Gameplay.
-- **Bot matches** (Settings > Gameplay > Online), each battle's choice of opponents:
-  - **Auto:** every battle on the server; after your wait (**Wait for players**, 30 seconds by default), the
-    server's bots fill the places nobody took. When the server can't be reached, a battle against 34 bots on your
-    computer.
-  - **Always:** every battle against 34 bots on your computer - no internet needed.
-  - **Players only:** real players only, as on Nintendo's servers - no bots. After your wait the battle starts with
-    everyone in the lobby; alone, you wait until someone joins.
-- **Wait for players** (Settings > Gameplay > Online): how long you wait in a server's lobby for other players - see
-  [Waiting for players](#waiting-for-players).
-- **The bots** play like real players, because they replay them: every real player's run is recorded (on the server,
-  and on your computer for your own battles), and in each battle every bot replays one of those runs, so you see the
-  bots play in their tiles. They send the enemies those players stomped, change targets the way they did, and drop out
-  over the match. The enemies you send reach their courses and can knock them out, which counts as your KO. Battles
-  on your computer also use the runs a bros35 server keeps (fetched every few hours), so the bots move from your very
-  first battle. Until any runs exist, the bots stand at the start of their courses and play by real players' habits:
-  how often they sent enemies and which.
-- **Your runs help the bots everywhere:** each run you play against bots on your computer (10 seconds or more) is sent
-  to the bros35 server set in Settings > Gameplay > Online, which keeps it for its bots and for other players' bot
-  battles. A run is only the battle's courses and your button presses and match moves (enemies sent, targets, items,
-  how you went out): no name, no account, nothing else from your computer. With the server field blank, nothing is
-  sent.
+- **35-Player Battle offline** against 34 parallel local AI opponents: starts immediately with no internet connection or servers required.
+- **Dynamic AI Opponents:** each AI runs in parallel with amateur human personas, reacting dynamically to incoming enemy swarms, using the item roulette, switching targets, and sending defeated enemies into opponents' courses.
 - **Spectating** after a knockout, as in the original.
-- **Coin Ranking** (the main menu's + button, once the game has unlocked it): the weekly ranking of the most coins
-  earned in one battle, Monday to Monday, with your place, grade (S to E), the top players and your results graph
-  over the last 10 weeks. It's one ranking for everyone on the bros35 server you've set: battles there and battles
-  against bots on your computer both count. Your place is kept by a random ID bros35 makes once,
-  `bros35-player.id` next to `bros35.ini` (it holds no name; deleting it makes you a new player). With the server
-  field blank, the ranking holds only your own results.
+- **Coin Ranking** (the main menu's + button, once the game has unlocked it): local weekly ranking and 10-week results graph kept in `ranking.txt`.
 - **Course Practice** offline, with every course open.
 
 **Controls**
@@ -217,12 +140,6 @@ game code with a compiler), so the game code is built on a computer and copied o
 
 `--play` goes straight into the game (for Steam's launch options, Playnite and other launchers). Until the game files
 are set up, the start screen opens as usual.
-
-## Running a server
-
-`bros35-server` is the server 35-Player Battle plays on: plain C with no libraries besides the system's, as a program,
-a Linux service or a Docker container. [docs/server.md](docs/server.md) explains it and its options;
-[server/cloud/DEPLOY.md](server/cloud/DEPLOY.md) puts it on a small cloud machine.
 
 ## Credits
 
