@@ -136,9 +136,12 @@ static void on_rpc(Match *m, int hk, int rpc, const int *targets, int nt, const 
         char name[34];
         for (int i = 0; i < 33; i++) name[i] = me.name[i] >= ' ' && me.name[i] < 127 ? me.name[i] : me.name[i] ? '?' : 0;
         name[33] = 0;
-        LOG("[match %u] player %llx (\"%s\") joins as player %d on node %d: course %d-%d, %s\n", m->gid,
+        // (its start item, bought with coins: it says so again before "GO!" - an Item message, ghosts.c)
+        static const char *const items[4] = {"", ", starts with a Super Mushroom", ", starts with a Fire Flower",
+                                             ", starts with a Super Star"};
+        LOG("[match %u] player %llx (\"%s\") joins as player %d on node %d: course %d-%d, %s%s\n", m->gid,
             (unsigned long long)h->pid, name, me.id, h->node, me.level / 4 + 1, me.level % 4 + 1,
-            me.luigi ? "Luigi" : "Mario");
+            me.luigi ? "Luigi" : "Mario", items[me.item & 3]);
     }
     if (h->id < 0) return;  // (nothing else before its JoinMatch)
     if (rpc == RPC_TILE_DEATH) {  // (bros35's own, to the server: not passed on)
