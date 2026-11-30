@@ -835,6 +835,41 @@
       }
     },
     {
+      "id": "ai_difficulty",
+      "label": "AI opponents",
+      "group": "Gameplay",
+      "help": "Skill mix of the 34 local AI players in 35-Player Battle.",
+      "choices": [
+        {
+          "label": "Amateur mix",
+          "set": {
+            "ai_difficulty": "amateur"
+          }
+        },
+        {
+          "label": "Casual",
+          "set": {
+            "ai_difficulty": "casual"
+          }
+        },
+        {
+          "label": "Challenging",
+          "set": {
+            "ai_difficulty": "challenging"
+          }
+        },
+        {
+          "label": "Chaotic",
+          "set": {
+            "ai_difficulty": "chaotic"
+          }
+        }
+      ],
+      "defaults": {
+        "ai_difficulty": "amateur"
+      }
+    },
+    {
       "id": "discord_status",
       "label": "Discord status",
       "group": "Gameplay",

@@ -66,6 +66,11 @@ enum { SUIT_COLOR_RED = 0, SUIT_COLOR_BLUE = 10, SUIT_COLOR_WHITE = 15 };
 enum { LANG_AUTO = 0, N_LANGUAGES = 11 };  // (an ini's language not among them - an older version's "ru" - is Auto)
 extern const char *const g_language_codes[N_LANGUAGES];  // what the game is told: "ja", "en-US", "es", ...
 extern const char *const g_language_names[N_LANGUAGES];  // for the menu ("Auto", "Japanese", ..., "Spanish")
+// Local 35-Player Battle AI opponent skill distribution (Gameplay tab "AI opponents"; runtime/ai/ai_persona.c)
+enum { AI_OPPONENTS_AMATEUR = 0, AI_OPPONENTS_CASUAL = 1, AI_OPPONENTS_CHALLENGING = 2, AI_OPPONENTS_CHAOTIC = 3,
+       N_AI_OPPONENTS = 4 };
+extern const char *const g_ai_opponent_codes[N_AI_OPPONENTS];
+extern const char *const g_ai_opponent_names[N_AI_OPPONENTS];
 
 typedef struct {
     int aspect;          // ASPECT_*: unlocked = fill the window (wider/taller views), original = 16:9 with bars
@@ -156,6 +161,7 @@ typedef struct {
     bool check_updates;  // the start screen asks GitHub for a newer release (runtime/update.c; Settings > Prelaunch)
     char player_name[40];  // the profile's nickname the game shows (runtime/services/acc.c): up to PLAYER_NAME_MAX
                            // characters, UTF-8; "Player" by default
+    int ai_difficulty;   // AI_OPPONENTS_*: skill distribution of the 34 local AI players in 35-Player Battle
     bool discord;        // the Discord app on this computer shows the game on the player's profile: the world, the item
                          // percentage, the time played (runtime/discord.c; Gameplay tab "Discord status", issue #96)
 } Settings;

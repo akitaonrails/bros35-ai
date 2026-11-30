@@ -68,9 +68,11 @@ GEN_SRC  := $(wildcard $(GEN)/main/*.c) $(wildcard $(GEN)/subsdk0/*.c) $(wildcar
 GEN_OBJ  := $(patsubst %.c,$(B)/obj/%.o,$(patsubst $(GEN)/%,%,$(GEN_SRC))) $(B)/obj/tools/gamelib_entry.o
 PLATSRC  := $(if $(filter android,$(PLATFORM)),linux,$(PLATFORM))  # (Android: the Linux layer, with its #ifdefs)
 RT_SRC   := $(wildcard runtime/*.c) $(wildcard runtime/hle/*.c) $(wildcard runtime/services/*.c) $(wildcard runtime/match/*.c) \
-            $(wildcard runtime/nvn/*.c) $(wildcard runtime/nvn/maxwell/*.c) runtime/platform/$(strip $(PLATSRC)).c \
+            $(wildcard runtime/ai/*.c) $(wildcard runtime/nvn/*.c) $(wildcard runtime/nvn/maxwell/*.c) \
+            runtime/platform/$(strip $(PLATSRC)).c \
             $(if $(filter windows,$(PLATFORM)),,runtime/platform/posix.c)  # (what macOS and Linux share)
 RT_HDRS  := $(wildcard runtime/*.h) $(wildcard runtime/platform/*.h) $(wildcard runtime/nvn/*.h) $(wildcard runtime/match/*.h) \
+            $(wildcard runtime/ai/*.h) runtime/ai/ai_weights_data.inc \
             $(wildcard runtime/nvn/maxwell/*.h) $(wildcard runtime/nvn/vulkan/*.h) $(wildcard runtime/ui/*.h)
 UI_SRC   := $(wildcard runtime/ui/*.mm)
 UI_OBJ   := $(patsubst runtime/%.mm,$(B)/rt/%.o,$(UI_SRC))
@@ -392,17 +394,20 @@ appimages:
 	tools/linux/appimage.sh x86_64
 	tools/linux/appimage.sh aarch64
 
+AI_SRC         := $(wildcard runtime/ai/*.c)
 MATCH_TEST_SRC := runtime/match/nexwire.c runtime/match/match_util.c runtime/match/match_ws.c \
                   runtime/match/match_ranking.c runtime/match/match_nex.c runtime/match/match_session.c \
-                  runtime/match/match_bots.c runtime/match/match_host.c
+                  runtime/match/match_bots.c runtime/match/match_host.c $(AI_SRC)
 
 check: $(EXE)
 	@mkdir -p $(B)/tests
 	$(CC) -Wall -Wextra -Iruntime tools/test_launcher_cli.c runtime/launcher_cli.c -o $(B)/tests/test_launcher_cli
 	$(CC) -O2 -pthread -Wno-format -Iruntime tools/test_condvar.c -o $(B)/tests/test_condvar
 	$(CC) -O2 -pthread -Wall -Wextra -DMATCH_STANDALONE_TEST -Iruntime tools/test_local_match.c $(MATCH_TEST_SRC) -o $(B)/tests/test_local_match -lm
+	$(CC) -O2 -pthread -Wall -Wextra -Iruntime tools/test_ai_bots.c $(AI_SRC) -o $(B)/tests/test_ai_bots -lm
 	$(B)/tests/test_condvar
 	$(B)/tests/test_local_match
+	$(B)/tests/test_ai_bots
 	python3 tools/test_recomplauncher.py --exe $(EXE) --parser $(B)/tests/test_launcher_cli -v
 
 .PHONY: dmg all gen gen-helper gen-objs runtime-objs deps deps-windows app dist appimage appimages check

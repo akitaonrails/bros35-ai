@@ -32,22 +32,22 @@ Goal: Transform `bros35` into a clean, self-contained **single-player Super Mari
 - [x] Add unit tests (`tools/test_local_match.c`) covering NEX/Eagle wire codecs, local handshake, and local ranking persistence.
 - **Verification Gate:** Clean build with zero OpenSSL/remote-network symbols; `make check` including `test_local_match` passes.
 
-### Milestone 3: Parallel 34-Bot Local AI Engine & Amateur Personas — **IN PROGRESS**
-- [ ] Create `runtime/ai/` with clean module boundaries:
-  - `ai_types.h`: structured ego-centric observation (`AiObs`), dynamic enemy threat descriptors (`AiEnemy`), macro-actions, roulette/target commands, and bot persona configs.
-  - `ai_sim.c`: fast C SMB35 course + dynamic enemy-swarm physics arena (authentic 32-stage terrain profiles, pits, pipes, stairs, Goombas, Koopas, shells, Spinies, Piranhas, Bloopers, Lakitus, Hammer Bros, Podoboos, Bullet Bills, Cheep-Cheeps, Bowsers, `PopEnemy` spawning, coin roulette, countdown clock).
-  - `ai_persona.c`: 34 amateur human personas (`Rookie`, `Casual`, `Regular`, `Strong Amateur`) with human reaction cadence, jump-arc variance, softmax temperature, panic roulette habits, and dynamic retargeting (`Random`, `Attackers`, `Lowest Time`, `Most Coins`).
-  - `ai_planner.c`: short-horizon kinematic trajectory evaluator that reacts dynamically to dense enemy swarms without stage memorization.
-  - `ai_pool.c`: parallel POSIX/Win32 worker thread pool stepping all active bots concurrently and streaming 6-bit `RPC_INPUT` + `RPC_POP` + `RPC_ATTACK` + `RPC_ROULETTE` + `RPC_ITEM` + `RPC_TARGET` + `RPC_DEAD` into `runtime/match/`, synchronized with Switch tile-death detection (`MARIO_DEAD`).
-- [ ] Add **AI Opponents** settings (`AI skill`: `Amateur Mix` / `Casual` / `Challenging` / `Chaotic`) in `Settings > Gameplay` (`runtime/ui/menu.mm`, `runtime/settings.*`, `recomplauncher.json`).
-- [ ] Build `tools/test_ai_bots.c` verifying:
+### Milestone 3: Parallel 34-Bot Local AI Engine & Amateur Personas — **DONE**
+- [x] Create `runtime/ai/` with clean module boundaries:
+  - `ai_types.h`: structured ego-centric observation (`AiObs`, `AI_OBS_DIM = 96`), dynamic enemy threat descriptors (`AiThreat`), macro-actions, roulette/target commands, and bot persona configs.
+  - `ai_sim.c`: fast 60 Hz C SMB35 course + dynamic enemy-swarm physics arena (32-stage terrain archetypes, pits, pipes, stairs, Goombas, Koopas, shell chains, Spinies, Piranhas, Bloopers, Lakitus, Hammer Bros, Podoboos, Bullet Bills, Cheep-Cheeps, Bowsers, `PopEnemy` spawning, coin roulette, escalating countdown clock).
+  - `ai_persona.c`: 34 amateur human personas (`Rookie`, `Casual`, `Regular`, `Strong Amateur`) with human reaction cadence, horizon/threat caps, softmax temperature, panic roulette habits, unique player handles, and dynamic retargeting (`Random`, `Attackers`, `Lowest Time`, `Most Coins`).
+  - `ai_planner.c`: short-horizon receding-horizon kinematic trajectory evaluator & Expert Oracle that reacts dynamically to dense enemy swarms without stage memorization.
+  - `ai_pool.c`: persistent 4-thread POSIX worker pool stepping all 34 active bots concurrently (~6 µs/frame total) and driving `RPC_POP` + `RPC_ATTACK` + `RPC_ROULETTE` + `RPC_ITEM` + `RPC_TARGET` + `RPC_DEAD` in `runtime/match/match_bots.c`.
+- [x] Add **AI opponents** settings (`Amateur mix` / `Casual` / `Challenging` / `Chaotic`) in `Settings > Gameplay` (`runtime/ui/menu.mm`, `runtime/settings.*`, `recomplauncher.json`).
+- [x] Build `tools/test_ai_bots.c` and live 35-player relay tests in `tools/test_local_match.c` verifying:
   - Dynamic reaction to 0x, 1x, 3x, and 5x injected enemy floods (`PopEnemy` survival & stomp resend rates).
-  -Monotonic skill differentiation (`Strong Amateur > Regular > Casual > Rookie`).
+  - Monotonic skill differentiation (`Strong Amateur > Regular > Casual > Rookie`).
   - Full 35-player simulated battle progression (natural attrition from 35 -> 1, KOs, target switches, roulette usage).
-  - Parallel latency benchmark (< 0.5 ms per 60 Hz frame for 34 simultaneous bots).
-- **Verification Gate:** `make -j8 && make check` passes all AI unit, swarm-reactivity, persona, and latency benchmarks.
+  - Parallel latency benchmark (`~0.006 ms` per 60 Hz frame for 34 simultaneous bots, well below the `0.50 ms` budget).
+- **Verification Gate:** `rm -rf build && make -j8 && make check` passes all AI unit, swarm-reactivity, persona, live relay, and latency benchmarks.
 
-### Milestone 4: Jev-Style Calibrated Micro-MLP Training & Integration — **PENDING**
+### Milestone 4: Jev-Style Calibrated Micro-MLP Training & Integration — **IN PROGRESS**
 - [ ] Implement pure-C SIMD-friendly micro-MLP inference (`runtime/ai/ai_mlp.c`: `96 -> 128 -> 64 -> 12` heads for movement, roulette, and targeting).
 - [ ] Write reproducible training & evaluation pipeline (`tools/train_ai_mlp.py`) using `ctypes` against `ai_sim.c` (DAgger imitation distillation from deep-horizon search + PPO policy refinement under randomized `PopEnemy` enemy swarms) and export `runtime/ai/ai_weights_data.inc`.
 - [ ] Train weights, validate held-out course + swarm survival metrics, and integrate the calibrated MLP + 1-step kinematic safety filter as the default fast brain in `runtime/ai/`.

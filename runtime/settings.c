@@ -106,6 +106,8 @@ const char *const g_language_codes[N_LANGUAGES] = {"auto", "ja", "en-US", "es", 
 const char *const g_language_names[N_LANGUAGES] = {"Auto", "Japanese", "English", "Spanish", "French", "German",
                                                    "Italian", "Dutch", "Korean", "Chinese (Simplified)",
                                                    "Chinese (Traditional)"};
+const char *const g_ai_opponent_codes[N_AI_OPPONENTS] = {"amateur", "casual", "challenging", "chaotic"};
+const char *const g_ai_opponent_names[N_AI_OPPONENTS] = {"Amateur mix", "Casual", "Challenging", "Chaotic"};
 
 // LANG_AUTO: the host's own language (LANG=es_ES.UTF-8 -> es), en-US when it is none of the game's. Linux only:
 // macOS / Windows apps get no locale variables from the system, so Auto is English there (pick one in settings).
@@ -350,6 +352,11 @@ void settings_load(void) {
             snprintf(g_settings.player_name, sizeof g_settings.player_name, "%s", val);
             settings_fix_player_name(g_settings.player_name, sizeof g_settings.player_name);
         }
+        else if (!strcmp(key, "ai_difficulty")) {
+            g_settings.ai_difficulty = AI_OPPONENTS_AMATEUR;
+            for (int i = 0; i < N_AI_OPPONENTS; i++)
+                if (!strcmp(val, g_ai_opponent_codes[i])) g_settings.ai_difficulty = i;
+        }
         else if (!strcmp(key, "discord_status")) g_settings.discord = atoi(val) != 0;
         else bind_settings_load(key, val);  // bind_pad_* / bind_key_*: runtime/hle/bindings.c
     }
@@ -442,6 +449,8 @@ static void write_settings(void *o) {
     put(o, "menu_tip_seen = %d\n", g_settings.menu_tip_seen);
     put(o, "check_updates = %d\n", g_settings.check_updates);
     put(o, "player_name = %s\n", g_settings.player_name);
+    put(o, "ai_difficulty = %s\n", g_ai_opponent_codes[(unsigned)g_settings.ai_difficulty < N_AI_OPPONENTS
+                                                           ? g_settings.ai_difficulty : AI_OPPONENTS_AMATEUR]);
     bind_settings_save(put, o);
 }
 

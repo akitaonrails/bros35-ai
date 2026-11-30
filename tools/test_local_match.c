@@ -228,11 +228,173 @@ static void test_live_loopback_nex_and_ranking(void) {
     printf("PASS  live 127.0.0.1 NEX WebSocket handshake, login, and Coin Ranking round-trip\n");
 }
 
+static bool client_ws_recv_msg(hsock s, WsReader *ws, const uint8_t **out_msg, size_t *out_len) {
+    for (;;) {
+        int op;
+        while (ws_reader_next(ws, &op, out_msg, out_len)) {
+            if (op == 2) return true;
+        }
+        uint8_t buf[4096];
+        int k = (int)recv(s, (char *)buf, sizeof buf, 0);
+        if (k <= 0) return false;
+        ws_reader_feed(ws, buf, (size_t)k);
+    }
+}
+
+static void client_send_eg_rpc(hsock s, int from_node, int rpc, const Bw *payload) {
+    Bw pkt = {0};
+    bw_put(&pkt, 2, 2);  // multicast bitmask
+    bw_put(&pkt, (uint64_t)rpc, 8);
+    bw_put(&pkt, (uint64_t)from_node, EG_N);
+    for (int i = 0; i < EG_M; i++) bw_put(&pkt, i >= 1 && i <= 35, 1);
+    bw_align(&pkt);
+    uint64_t now = mono_ms();
+    for (int i = 0; i < 8; i++) bw_put(&pkt, (now >> (56 - 8 * i)) & 0xFF, 8);
+    size_t plen = bw_len(payload);
+    for (size_t i = 0; i < plen; i++) bw_put(&pkt, payload->b[i], 8);
+    client_ws_send(s, pkt.b, bw_len(&pkt));
+    bw_free(&pkt);
+}
+
+static void test_live_35_player_ai_battle_relay(void) {
+    uint16_t nex_port = 0, relay_port = 0;
+    assert(match_host_start(NULL, &nex_port, &relay_port));
+
+    g_mcfg.bots_fast = true;
+    g_mcfg.seed = 0x202635ull;
+
+    uint64_t bot_pids[34] = {0};
+    const char *tok = "local-relay-test-token";
+    assert(local_match_create(777, LOCAL_PLAYER_PID, tok, bot_pids) == 34);
+
+    hsock s = socket(AF_INET, SOCK_STREAM, 0);
+    assert(s != BAD_SOCK);
+    struct sockaddr_in a = {0};
+    a.sin_family = AF_INET;
+    a.sin_addr.s_addr = htonl(0x7F000001);
+    a.sin_port = htons(relay_port);
+    assert(connect(s, (struct sockaddr *)&a, sizeof a) == 0);
+
+    const char *upg =
+        "GET /match/777 HTTP/1.1\r\n"
+        "Host: 127.0.0.1\r\n"
+        "Upgrade: websocket\r\n"
+        "Connection: Upgrade\r\n"
+        "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"
+        "Sec-WebSocket-Version: 13\r\n\r\n";
+    assert(send(s, upg, strlen(upg), SEND_FLAGS) == (ssize_t)strlen(upg));
+
+    WsReader ws;
+    ws_reader_init(&ws, true);
+    const uint8_t *msg;
+    size_t len;
+
+    // 1. Receive EG_ACCEPTED
+    assert(client_ws_recv_msg(s, &ws, &msg, &len));
+
+    // 2. Send EG_LOGIN -> receive EG_LOGIN_RESULT
+    {
+        Bw login = {0};
+        bw_put(&login, 0, 2);
+        bw_put(&login, EG_LOGIN, 8);
+        bw_put(&login, 1, EG_N);
+        bw_align(&login);
+        bw_put(&login, 1, 7);
+        bw_put(&login, 1, 1);
+        bw_put(&login, strlen(tok) + 1, 8);
+        for (size_t i = 0; i <= strlen(tok); i++) bw_put(&login, (uint8_t)tok[i], 8);
+        client_ws_send(s, login.b, bw_len(&login));
+        bw_free(&login);
+    }
+    assert(client_ws_recv_msg(s, &ws, &msg, &len));
+
+    // 3. Send EG_READY -> receive EG_NODE
+    {
+        Bw rdy = {0};
+        bw_put(&rdy, 0, 2);
+        bw_put(&rdy, EG_READY, 8);
+        bw_put(&rdy, 1, EG_N);
+        bw_align(&rdy);
+        client_ws_send(s, rdy.b, bw_len(&rdy));
+        bw_free(&rdy);
+    }
+    assert(client_ws_recv_msg(s, &ws, &msg, &len));
+
+    // 4. Send player 34 RPC_JOIN -> triggers 34 AI bots joining, accepting, adding, and starting
+    {
+        Bw j = {0};
+        bw_put(&j, 34, 7);
+        bw_put(&j, 0, 8);
+        bw_put(&j, 100, 32);
+        bw_put(&j, 0, 1);
+        bw_put(&j, LOCAL_PLAYER_PID, 64);
+        for (int i = 0; i < 33; i++) bw_put(&j, i < 6 ? (uint8_t)"Player"[i] : 0, 8);
+        bw_put(&j, 10, 16);
+        bw_put(&j, 0, 16);
+        bw_put(&j, 0, 2);
+        bw_put(&j, 0, 1);
+        client_send_eg_rpc(s, 1, RPC_JOIN, &j);
+        bw_free(&j);
+    }
+
+    int bot_joins = 0, got_start = 0;
+    while (!got_start && client_ws_recv_msg(s, &ws, &msg, &len)) {
+        Br r = {msg, len, 0};
+        br_get(&r, 2);
+        int type = (int)br_get(&r, 8);
+        int src = (int)br_get(&r, EG_N);
+        if (type == RPC_JOIN && src != 1) bot_joins++;
+        if (type == RPC_START) got_start = 1;
+    }
+    assert(bot_joins == 34 && got_start == 1);
+
+    // 5. Send RPC_INPUT -> starts M_PLAYING and parallel 34-bot simulation; send an RPC_ATTACK at bot 0
+    {
+        Bw inp = {0};
+        bw_put(&inp, 34, 7);
+        bw_put(&inp, 1, 5);
+        bw_put(&inp, 0, 6);
+        client_send_eg_rpc(s, 1, RPC_INPUT, &inp);
+        bw_free(&inp);
+
+        Bw atk = {0};
+        bw_put(&atk, 34, 7);
+        bw_put(&atk, 1ull << 0, 35);
+        bw_put(&atk, 11, 32);  // Spiny
+        bw_put(&atk, 0, 5);
+        client_send_eg_rpc(s, 1, RPC_ATTACK, &atk);
+        bw_free(&atk);
+    }
+
+    int bot_targets = 0, bot_attacks = 0, bot_kos = 0;
+    while (bot_kos < 34 && client_ws_recv_msg(s, &ws, &msg, &len)) {
+        Br r = {msg, len, 0};
+        br_get(&r, 2);
+        int type = (int)br_get(&r, 8);
+        int src = (int)br_get(&r, EG_N);
+        if (src == 1) continue;
+        if (type == RPC_TARGET) bot_targets++;
+        else if (type == RPC_ATTACK) bot_attacks++;
+        else if (type == RPC_DEAD) bot_kos++;
+    }
+
+    assert(bot_targets >= 34);
+    assert(bot_attacks > 0);
+    assert(bot_kos == 34);
+
+    sock_close(s);
+    ws_reader_free(&ws);
+    g_mcfg.bots_fast = false;
+    printf("PASS  live 35-player Eagle relay match (34 AI joins, %d targets, %d attacks, 34 KOs)\n",
+           bot_targets, bot_attacks);
+}
+
 int main(void) {
     test_crypto_and_domains();
     test_ws_and_prudp_codecs();
     test_eagle_bitstream();
     test_live_loopback_nex_and_ranking();
+    test_live_35_player_ai_battle_relay();
     printf("all local match tests passed\n");
     return 0;
 }

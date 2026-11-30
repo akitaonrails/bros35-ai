@@ -60,11 +60,13 @@ typedef struct {
     int relay_port;
     char data_dir[700];
     int enemies;      // enemy send rate percent (default 100, 0 = none)
+    int ai_difficulty;
     bool bots_fast;   // test: fast knockouts
     bool bots_idle;   // test: idle bots
     bool credit_all;  // test: credit all KOs to human
     uint64_t seed;
     int course0;      // >= 0: force initial course (0..31)
+    int (*get_ai_difficulty)(void);
     void (*log_line)(const char *line);
     void (*on_lobby)(void);
 } LocalMatchCfg;

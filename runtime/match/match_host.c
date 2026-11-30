@@ -5,6 +5,7 @@
 #ifndef MATCH_STANDALONE_TEST
 #include "../paths.h"
 #include "../rt.h"
+#include "../settings.h"
 #endif
 
 LocalMatchCfg g_mcfg = {.enemies = 100, .course0 = -1};
@@ -134,6 +135,7 @@ static int env_int(const char *name, int dflt) {
     return e && *e ? atoi(e) : dflt;
 }
 static void host_log_bridge(const char *line) { LOG("%s", line); }
+static int host_ai_difficulty(void) { return g_settings.ai_difficulty; }
 static void host_lobby_notice(void) {
     extern void menu_notice(const char *text, double seconds);
     menu_notice("35-Player Battle vs. 34 local AI players.", 4);
@@ -141,6 +143,7 @@ static void host_lobby_notice(void) {
 static pthread_once_t g_game_once = PTHREAD_ONCE_INIT;
 static void start_for_game(void) {
     g_mcfg.log_line = host_log_bridge;
+    g_mcfg.get_ai_difficulty = host_ai_difficulty;
     g_mcfg.on_lobby = host_lobby_notice;
     g_mcfg.bots_fast = getenv("LARECOMP_BOTS_FAST") != NULL;
     g_mcfg.bots_idle = getenv("LARECOMP_BOTS_IDLE") != NULL;

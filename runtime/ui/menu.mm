@@ -725,7 +725,17 @@ static void tab_gameplay(void) {
             LOG("[settings] player name changed\n");
         }
     }
-    // (Online server / lobby settings removed: all 35-Player Battles run locally against AI players)
+    opt_section("35-Player Battle");
+    {
+        if (opt_choice("AI opponents", &g_settings.ai_difficulty, g_ai_opponent_names, N_AI_OPPONENTS,
+                       AI_OPPONENTS_AMATEUR,
+                       "How the 34 local AI opponents play in 35-Player Battle.\n\n"
+                       "Amateur mix: a natural Switch lobby spread from rookies to strong amateurs.\n"
+                       "Casual: a relaxed pace with mostly rookies and casual players.\n"
+                       "Challenging: regular and strong amateur opponents who chain-stomp and survive Hurry Up.\n"
+                       "Chaotic: aggressive counter-attackers and heavy enemy-swarm pressure."))
+            settings_save();
+    }
 #ifndef __ANDROID__
     opt_section("Discord");
     {   // runtime/discord.c (issue #96)
