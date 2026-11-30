@@ -58,7 +58,7 @@ static const uint8_t BUILD_ID[8] = {0xef, 0x1e, 0x5e, 0xa4, 0x17, 0x1b, 0x94, 0x
 // The release tag this build is (also names the release files; Makefile / tools/bundle_macos.sh / make_dmg.sh read
 // it): v<major>.<minor>.<patch>. (LAS Recomp's start screen asked its GitHub releases for updates; bros35 has none yet,
 // so nothing is asked.)
-#define LARECOMP_VERSION "v1.0.2"
+#define LARECOMP_VERSION "v1.0.3"
 extern "C" const char *rt_version(void) { return LARECOMP_VERSION; }  // (the log's first line: runtime/main.c)
 extern "C" void input_gamecube_update(void);  // runtime/hle/input.c
 
