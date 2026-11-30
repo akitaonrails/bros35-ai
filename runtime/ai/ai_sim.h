@@ -13,7 +13,8 @@ extern "C" {
 #define AI_SIM_MAX_QUEUE    32
 #define AI_SIM_MAX_FIREBALL 2
 #define AI_SIM_TILE         16
-#define AI_SIM_MAP_COLS     224  // 3584 px (~14 NES screens per course)
+#define AI_SIM_SYNTH_COLS   224  // 3584 px default synthetic course length (~14 NES screens)
+#define AI_SIM_MAP_COLS     416  // 6656 px max course width (fits widest real SMB1 RomFS courses, e.g. 8-1)
 
 typedef struct {
     bool active;
@@ -61,6 +62,9 @@ typedef struct {
     float ground_y[AI_SIM_MAP_COLS];
     float obstacle_h[AI_SIM_MAP_COLS];
     bool has_piranha[AI_SIM_MAP_COLS];
+    float goal_x;                // Flagpole / axe X coordinate (pixels)
+    bool guest_synced;           // True when synchronized to a live CRemotePlayer in Switch guest RAM
+    uint64_t guest_grid_id;      // Last CCourseWorld grid pointer observed in guest RAM
     uint8_t spawned_col;         // Furthest column whose native enemies have been spawned
 
     // Mario state
@@ -98,7 +102,28 @@ typedef struct {
     int injected_kills;
 } AiSim;
 
+typedef struct {
+    uint8_t kind;
+    float x, y, vx, vy;
+} AiGuestEnemy;
+
+typedef struct AiGuestSyncState {
+    bool valid;
+    bool dead;
+    uint64_t grid_id;
+    int map_cols;
+    float goal_x;
+    float ground_y[AI_SIM_MAP_COLS];
+    float obstacle_h[AI_SIM_MAP_COLS];
+    float x, y, vx, vy;
+    bool on_ground;
+    int powerup;
+    int num_enemies;
+    AiGuestEnemy enemies[AI_SIM_MAX_ENEMIES];
+} AiGuestSyncState;
+
 void ai_sim_init(AiSim *sim, const uint8_t courses[35], int start_powerup, uint64_t seed);
+void ai_sim_sync_guest(AiSim *sim, const AiGuestSyncState *gs);
 void ai_sim_enqueue_enemy(AiSim *sim, uint8_t kind, uint8_t from_player);
 bool ai_sim_trigger_roulette(AiSim *sim);
 void ai_sim_grant_ko_bonus(AiSim *sim, float victim_timer_s, int victim_coins);

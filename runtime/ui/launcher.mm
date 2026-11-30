@@ -54,7 +54,11 @@ bool vk_preload_progress(int *done, int *total);
 void vk_preload_seed_progress(int *done, int *total);  // (its first step: the shipped shader list's programs found)
 }
 
-static const uint8_t BUILD_ID[8] = {0xef, 0x1e, 0x5e, 0xa4, 0x17, 0x1b, 0x94, 0xb0};  // Super Mario Bros. 35 v1.0.2 main
+static const uint8_t BUILD_ID_102[8] = {0xef, 0x1e, 0x5e, 0xa4, 0x17, 0x1b, 0x94, 0xb0};  // Super Mario Bros. 35 v1.0.2 main
+static const uint8_t BUILD_ID_100[8] = {0x43, 0xc0, 0xf8, 0x0d, 0x3d, 0x1a, 0x7b, 0xd4};  // Super Mario Bros. 35 v1.0.0 main
+static bool is_supported_build_id(const uint8_t id[8]) {
+    return !memcmp(id, BUILD_ID_102, 8) || !memcmp(id, BUILD_ID_100, 8);
+}
 // The release tag this build is (also names the release files; Makefile / tools/bundle_macos.sh / make_dmg.sh read
 // it): v<major>.<minor>.<patch>. (LAS Recomp's start screen asked its GitHub releases for updates; bros35 has none yet,
 // so nothing is asked.)
@@ -87,7 +91,7 @@ static std::string check_copied_files(const std::string &root) {
     fseek(f, 0x40, SEEK_SET);
     size_t n = fread(id, 1, 8, f);
     fclose(f);
-    if (n != 8 || memcmp(id, BUILD_ID, 8)) return "Wrong game version (needs v1.0.2)";
+    if (n != 8 || !is_supported_build_id(id)) return "Wrong game version (needs v1.0.0 or v1.0.2)";
     if (!file_exists(root + "/romfs/Archive")) return "Game data missing";
     return "";
 }
@@ -249,7 +253,7 @@ static bool build_id_ok(const std::string &main_path) {
     fseek(f, 0x40, SEEK_SET);
     size_t n = fread(id, 1, 8, f);
     fclose(f);
-    return n == 8 && !memcmp(id, BUILD_ID, 8);
+    return n == 8 && is_supported_build_id(id);
 }
 
 // progress (the overlay's bar): the romfs copy (bytes)
@@ -364,9 +368,9 @@ static bool setup_from_nup(const std::string &path) {
         nup_close(g);
         return false;
     }
-    if (nup_read_exefs_head(g, "main", head, sizeof head) != (long)sizeof head || memcmp(head + 0x40, BUILD_ID, 8)) {
+    if (nup_read_exefs_head(g, "main", head, sizeof head) != (long)sizeof head || !is_supported_build_id(head + 0x40)) {
         nup_close(g);
-        set_failure(FAIL_VERSION, "the .nup's game isn't version 1.0.2");
+        set_failure(FAIL_VERSION, "the .nup's game isn't Super Mario Bros. 35 v1.0.0 or v1.0.2");
         return false;
     }
     rt_remove_game_files(g_root.c_str());  // (an earlier or interrupted setup's; removes the folder too)

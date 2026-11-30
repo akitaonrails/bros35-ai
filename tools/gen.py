@@ -551,7 +551,7 @@ class Module:
         return out
 
 
-from patches import PATCHES, WORDS
+from patches import PATCHES, WORDS, patches_for_build
 
 
 def write_if_changed(path, text):
@@ -583,6 +583,9 @@ def main():
 
     t0 = time.time()
     m = Module(args.name, args.nso, args.base, args.simd)
+    global PATCHES, WORDS
+    if args.name == 'main' and m.base == 0x7000000000:
+        PATCHES, WORDS = patches_for_build(m.nso.build_id)
     for a, w in sorted(WORDS.items()):  # (tools/patches.py: each site's original instruction, checked)
         if m.in_text(a) and m.words[(a - m.lo) // 4] != w:
             sys.exit(f'{args.name}: patch at {a:x} expects {w:08x}, the game has {m.words[(a - m.lo) // 4]:08x}'

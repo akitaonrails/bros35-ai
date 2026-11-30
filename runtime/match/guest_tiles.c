@@ -4,12 +4,14 @@
 // - rt_watch_choose & rt_spectate_frame: prefers moving AI tiles when spectating after a knockout.
 // - bots_battle_presence: live survivor/KO counts for Discord Rich Presence.
 // - bots_relay_sent: appends RPC_TILE_DEATH frames onto the local loopback WebSocket stream between guest frames.
+#include <math.h>
 #include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
 
+#include "../ai/ai_sim.h"
 #include "../rt.h"
 #include "match_host.h"
 
@@ -19,13 +21,20 @@ static uint64_t tile_now_ms(void) {
     return (uint64_t)ts.tv_sec * 1000 + (uint64_t)ts.tv_nsec / 1000000;
 }
 
-#define REMOTE_WAITING      0x4ca60
 #define REMOTE_WAITING_WORD 0x3942D008u  // ldrb w8, [x0, #0xb4]
-#define REMOTE_VTABLE       0xd8de68
-#define REMOTE_APPLY        0x4cc80
-#define REMOTE_EVENT_FREE   0x4958d0
 #define WATCH_SET           0x8120
 #define MARIO_DEAD          0x18
+
+typedef struct {
+    uint32_t waiting;
+    uint32_t apply;
+    uint32_t event_free;
+    uint32_t vtable;
+} TileAddrs;
+
+static const TileAddrs k_addrs_102 = {0x4ca60, 0x4cc80, 0x4958d0, 0xd8de68};
+static const TileAddrs k_addrs_100 = {0x4c590, 0x4c7b0, 0x494980, 0xd8cde8};
+static const TileAddrs *g_ta = &k_addrs_102;
 
 static GuestFn g_remote_waiting;
 static _Atomic uint64_t g_match_mgr;
@@ -46,11 +55,11 @@ static bool parked_dead(Cpu *c, uint64_t self) {
     for (uint64_t q = LD64(self + 0x210), end = LD64(self + 0x218); q && q < end; q += 8) {
         uint64_t ev = LD64(q);
         if (ev < GUEST_LO || ev >= GUEST_HI || LD8(ev) != 9) continue;
-        call_game(c, MAIN_BASE + REMOTE_APPLY, self, ev);
+        call_game(c, MAIN_BASE + g_ta->apply, self, ev);
         end = LD64(self + 0x218);
         for (uint64_t k = q; k + 8 < end; k += 8) ST64(k, LD64(k + 8));
         ST64(self + 0x218, end - 8);
-        call_game(c, MAIN_BASE + REMOTE_EVENT_FREE, ev, 0);
+        call_game(c, MAIN_BASE + g_ta->event_free, ev, 0);
         return true;
     }
     return false;
@@ -65,7 +74,213 @@ static int player_kos(void) {
 }
 
 static bool is_remote(uint64_t p) {
-    return p >= GUEST_LO && p < GUEST_HI && LD64(p) == MAIN_BASE + REMOTE_VTABLE;
+    return p >= GUEST_LO && p < GUEST_HI && LD64(p) == MAIN_BASE + g_ta->vtable;
+}
+
+static inline bool guest_ok(uint64_t p, uint64_t align_mask) {
+    return p >= GUEST_LO && p < GUEST_HI && (p & align_mask) == 0;
+}
+
+static inline float ld_f32(uint64_t addr) {
+    uint32_t bits = LD32(addr);
+    float v;
+    memcpy(&v, &bits, sizeof v);
+    return isfinite(v) ? v : 0.0f;
+}
+
+typedef struct {
+    _Atomic uint32_t seq;
+    uint64_t updated_ms;
+    int32_t queued_packets;
+    AiGuestSyncState state;
+} GuestBotSlotSnap;
+
+static GuestBotSlotSnap g_guest_snaps[35];
+static uint64_t g_prev_grid[35];
+static float g_prev_x[35], g_prev_y[35];
+static uint32_t g_prev_fr[35];
+static float g_cached_ground[35][AI_SIM_MAP_COLS];
+static float g_cached_obst[35][AI_SIM_MAP_COLS];
+static float g_cached_goal_x[35];
+
+static uint8_t guest_entity_kind(uint64_t ent, uint8_t fallback) {
+    uint64_t vt = LD64(ent);
+    if (vt < MAIN_BASE || vt >= MAIN_BASE + 0x1500000ull || (vt & 7)) return fallback;
+    uint64_t fn = LD64(vt + 0x40);
+    if (fn < MAIN_BASE || fn >= MAIN_BASE + 0xa80000ull || (fn & 3)) return fallback;
+    uint32_t w0 = LD32(fn), w1 = LD32(fn + 4);
+    if (w1 == 0xd65f03c0u && (w0 & 0xffe0001fu) == 0x52800000u) {
+        uint32_t eid = (w0 >> 5) & 0xffffu;
+        if (eid >= 1 && eid <= 30) return (uint8_t)eid;
+    }
+    return fallback;
+}
+
+static void extract_world_columns(int id, uint64_t grid) {
+    uint32_t gh = LD32(grid + 0x00);
+    uint32_t gw = LD32(grid + 0x04);
+    uint64_t tiles = LD64(grid + 0x08);
+    if (gh < 8 || gh > 32 || gw < 16 || gw > 1024 || !guest_ok(tiles, 1)) return;
+
+    int cols = (int)gw < AI_SIM_MAP_COLS ? (int)gw : AI_SIM_MAP_COLS;
+    for (int c = 0; c < AI_SIM_MAP_COLS; c++) {
+        g_cached_ground[id][c] = 192.0f;
+        g_cached_obst[id][c] = 0.0f;
+    }
+
+    for (int c = 0; c < cols; c++) {
+        bool base0 = (LD8(tiles + ((uint64_t)(0 * gw + (uint32_t)c) * 2u) + 1u) & 0x1cu) != 0;
+        bool base1 = (LD8(tiles + ((uint64_t)(1 * gw + (uint32_t)c) * 2u) + 1u) & 0x1cu) != 0;
+        if (base0 || base1) {
+            int top_ty = base1 ? 1 : 0;
+            int h_above = 0;
+            for (uint32_t ty = (uint32_t)(top_ty + 1); ty < gh && ty <= 6; ty++) {
+                uint8_t fl = LD8(tiles + ((uint64_t)(ty * gw + (uint32_t)c) * 2u) + 1u);
+                if (!(fl & 0x1cu)) break;
+                h_above++;
+            }
+            g_cached_ground[id][c] = (top_ty == 1) ? 192.0f : 208.0f;
+            g_cached_obst[id][c] = (float)(h_above * 16);
+        } else {
+            // Check elevated bridges / treetop / mushroom platforms (guest_ty 2..9)
+            int bridge_ty = -1;
+            for (uint32_t ty = 2; ty < gh && ty <= 9; ty++) {
+                uint8_t fl = LD8(tiles + ((uint64_t)(ty * gw + (uint32_t)c) * 2u) + 1u);
+                if (fl & 0x1cu) {
+                    bridge_ty = (int)ty;
+                    break;
+                }
+            }
+            if (bridge_ty >= 2) {
+                g_cached_ground[id][c] = 224.0f - (float)((bridge_ty + 1) * 16);
+                g_cached_obst[id][c] = 0.0f;
+            } else {
+                g_cached_ground[id][c] = 320.0f;  // Open pit
+                g_cached_obst[id][c] = 0.0f;
+            }
+        }
+    }
+    g_cached_goal_x[id] = (float)((cols > 10 ? cols - 8 : cols) * 16);
+    g_prev_grid[id] = grid;
+}
+
+static void capture_guest_bot(uint64_t self, int id, uint64_t now) {
+    if (id < 0 || id >= 35) return;
+    uint64_t mario = LD64(self + 0x28);
+    uint64_t world = LD64(self + 0x20);
+    if (!guest_ok(mario, 7) || !guest_ok(world, 7)) return;
+
+    uint32_t fr = LD32(self + 0x154);
+    GuestBotSlotSnap *slot = &g_guest_snaps[id];
+    if (fr == g_prev_fr[id] && now - slot->updated_ms < 45) return;
+
+    uint64_t grid = LD64(world + 0x08);
+    if (guest_ok(grid, 7) && grid != g_prev_grid[id]) {
+        extract_world_columns(id, grid);
+    }
+
+    // [mario + 0x30] / [mario + 0x34] are Mario's exact world feet coordinates (1 NES px = 4.0 units;
+    // standing on 2-tile base ground gives raw_y = 128.0 -> my = 224.0 - 32.0 = 192.0 == BASE_GROUND_Y).
+    float raw_x = ld_f32(mario + 0x30);
+    float raw_y = ld_f32(mario + 0x34);
+    float mx = raw_x * 0.25f;
+    float my = 224.0f - raw_y * 0.25f;
+
+    float vx = 0.0f, vy = 0.0f;
+    if (g_prev_fr[id] > 0 && fr > g_prev_fr[id] && fr - g_prev_fr[id] <= 30) {
+        float inv_dt = 1.0f / (float)(fr - g_prev_fr[id]);
+        vx = (mx - g_prev_x[id]) * inv_dt;
+        vy = (my - g_prev_y[id]) * inv_dt;
+        if (vx < -4.5f) vx = -4.5f;
+        if (vx > 4.5f) vx = 4.5f;
+        if (vy < -8.0f) vy = -8.0f;
+        if (vy > 8.0f) vy = 8.0f;
+    }
+    g_prev_x[id] = mx;
+    g_prev_y[id] = my;
+    g_prev_fr[id] = fr;
+
+    uint8_t mflags_hi = LD8(mario + 0x189);
+    int32_t msize = (int32_t)LD32(mario + 0x18c);
+    int powerup = (mflags_hi & 0x04) ? AI_POWER_STAR
+                : (mflags_hi & 0x01) ? AI_POWER_FIRE
+                : (msize == 1)       ? AI_POWER_SUPER
+                                     : AI_POWER_SMALL;
+    bool dead = LD8(self + 0x158) || ((mflags_hi & MARIO_DEAD) != 0);
+
+    int mcol = (int)(mx / 16.0f);
+    if (mcol < 0) mcol = 0;
+    if (mcol >= AI_SIM_MAP_COLS) mcol = AI_SIM_MAP_COLS - 1;
+    float surf_y = (g_cached_ground[id][mcol] > 240.0f)
+                 ? 320.0f
+                 : (g_cached_ground[id][mcol] - g_cached_obst[id][mcol]);
+    bool on_ground = LD8(mario + 0x210) != 0 ||
+                     (surf_y < 240.0f && fabsf(my - surf_y) <= 2.5f && vy >= -0.35f);
+    if (on_ground && surf_y < 240.0f && fabsf(my - surf_y) <= 2.5f) {
+        my = surf_y;
+    }
+
+    AiGuestEnemy ents[AI_SIM_MAX_ENEMIES];
+    int nents = 0;
+    static const uint32_t k_lists[2] = {0x58, 0x68};
+    static const uint8_t k_fallbacks[2] = {AI_ENEMY_GOOMBA, AI_ENEMY_HAMMER_PROJ};
+    for (int li = 0; li < 2 && nents < AI_SIM_MAX_ENEMIES; li++) {
+        uint64_t node = LD64(self + k_lists[li]);
+        for (int guard = 0; guard < 32 && guest_ok(node, 7) && nents < AI_SIM_MAX_ENEMIES; guard++) {
+            uint64_t ent = LD64(node + 0x18);
+            node = LD64(node + 0x08);
+            if (!guest_ok(ent, 7) || LD8(ent + 9) != 0) continue;
+            float ex = ld_f32(ent + 0x30) * 0.25f;
+            float ey = 224.0f - ld_f32(ent + 0x34) * 0.25f - 7.5f;
+            if (ex < mx - 96.0f || ex > mx + 240.0f) continue;
+            ents[nents].kind = (li == 1) ? AI_ENEMY_HAMMER_PROJ : guest_entity_kind(ent, k_fallbacks[li]);
+            ents[nents].x = ex;
+            ents[nents].y = ey;
+            ents[nents].vx = (ents[nents].kind == AI_ENEMY_BULLET_BILL) ? -2.2f : -0.75f;
+            ents[nents].vy = 0.0f;
+            nents++;
+        }
+    }
+
+    uint32_t s0 = atomic_load_explicit(&slot->seq, memory_order_relaxed);
+    atomic_store_explicit(&slot->seq, s0 + 1u, memory_order_release);
+    slot->updated_ms = now;
+    slot->queued_packets = (int32_t)LD32(self + 0x228);
+    slot->state.valid = g_prev_grid[id] != 0;
+    slot->state.dead = dead;
+    slot->state.grid_id = g_prev_grid[id];
+    slot->state.map_cols = AI_SIM_MAP_COLS;
+    slot->state.goal_x = g_cached_goal_x[id];
+    memcpy(slot->state.ground_y, g_cached_ground[id], sizeof slot->state.ground_y);
+    memcpy(slot->state.obstacle_h, g_cached_obst[id], sizeof slot->state.obstacle_h);
+    slot->state.x = mx;
+    slot->state.y = my;
+    slot->state.vx = vx;
+    slot->state.vy = vy;
+    slot->state.on_ground = on_ground;
+    slot->state.powerup = powerup;
+    slot->state.num_enemies = nents;
+    if (nents > 0) memcpy(slot->state.enemies, ents, (size_t)nents * sizeof(AiGuestEnemy));
+    atomic_store_explicit(&slot->seq, s0 + 2u, memory_order_release);
+}
+
+bool bots_guest_read(int id, AiGuestSyncState *out, int32_t *out_queued_packets, uint64_t now_ms) {
+    if (id < 0 || id >= 35 || !out) return false;
+    GuestBotSlotSnap *slot = &g_guest_snaps[id];
+    for (int tries = 0; tries < 4; tries++) {
+        uint32_t s1 = atomic_load_explicit(&slot->seq, memory_order_acquire);
+        if (s1 & 1u) continue;
+        uint64_t upd = slot->updated_ms;
+        int32_t qp = slot->queued_packets;
+        *out = slot->state;
+        uint32_t s2 = atomic_load_explicit(&slot->seq, memory_order_acquire);
+        if (s1 == s2) {
+            if (!out->valid || !upd || (now_ms > upd && now_ms - upd > 1500)) return false;
+            if (out_queued_packets) *out_queued_packets = qp;
+            return true;
+        }
+    }
+    return false;
 }
 
 static _Atomic uint64_t g_battle_ms;
@@ -96,15 +311,21 @@ static void battle_presence(uint64_t mgr) {
 
 static void rt_remote_waiting(Cpu *c) {
     uint64_t self = c->x[0];
+    // Eliminate the 30-frame online jitter countdown on local 127.0.0.1 loopback AI opponents
+    if (is_remote(self) && (int32_t)LD32(self + 0x228) > 0 && (int32_t)LD32(self + 0x234) > 0) {
+        ST32(self + 0x234, 0);
+    }
     g_remote_waiting(c);
+    uint64_t now = tile_now_ms();
     {
         static uint64_t at;
-        uint64_t mgr = LD64(self + 0x190), t = tile_now_ms();
-        if (t - at >= 100 && mgr >= GUEST_LO && mgr < GUEST_HI) at = t, battle_presence(mgr);
+        uint64_t mgr = LD64(self + 0x190);
+        if (now - at >= 100 && mgr >= GUEST_LO && mgr < GUEST_HI) at = now, battle_presence(mgr);
     }
     int id = LD8(self + 0x1f0);
     uint64_t mario = LD64(self + 0x28);
     if (id < 35 && mario >= GUEST_LO && mario < GUEST_HI) {
+        capture_guest_bot(self, id, now);
         uint8_t how = LD8(mario + 0x189) & MARIO_DEAD;
         if (how && !LD8(self + 0x158)) {
             uint64_t bit = 1ull << id;
@@ -119,7 +340,6 @@ static void rt_remote_waiting(Cpu *c) {
     if (!(c->x[0] & 1)) return;
     if (LD8(self + 0xb4)) return;
     g_match_mgr = LD64(self + 0x190);
-    uint64_t now = tile_now_ms();
     static uint64_t kos_at;
     static int kos_was = -1;
     if (now - kos_at >= 500) {
@@ -132,9 +352,9 @@ static void rt_remote_waiting(Cpu *c) {
         if (id < 35) g_input_ms[id] = now;
         return;
     }
-    if (id < 35 && g_input_ms[id] && now - g_input_ms[id] < 1500) return;
-    uint64_t q = LD64(self + 0x210), end = LD64(self + 0x218);
     uint8_t frame = LD8(self + 0x188);
+    if (frame != 0 && id < 35 && g_input_ms[id] && now - g_input_ms[id] < 1500) return;
+    uint64_t q = LD64(self + 0x210), end = LD64(self + 0x218);
     for (; q && q < end; q += 8) {
         uint64_t ev = LD64(q);
         if (ev && LD8(ev) != 2 && LD8(ev + 3) == frame) {
@@ -229,16 +449,32 @@ void rt_spectate_frame(Cpu *c) {
 void bots_hooks_init(void) {
     static bool hooked;
     if (hooked) return;
-    uint64_t a = MAIN_BASE + REMOTE_WAITING;
-    g_remote_waiting = dispatch_lookup(a);
-    if (!g_remote_waiting || LD32(a) != REMOTE_WAITING_WORD) return;
-    hle_override(a, rt_remote_waiting, "remote player: waiting");
-    hooked = true;
+    static const TileAddrs *const cands[2] = {&k_addrs_102, &k_addrs_100};
+    for (int i = 0; i < 2; i++) {
+        uint64_t a = MAIN_BASE + cands[i]->waiting;
+        GuestFn fn = (LD32(a) == REMOTE_WAITING_WORD) ? dispatch_lookup(a) : NULL;
+        if (fn) {
+            g_ta = cands[i];
+            g_remote_waiting = fn;
+            hle_override(a, rt_remote_waiting, "remote player: waiting");
+            hooked = true;
+            return;
+        }
+    }
 }
 
 void bots_relay_connecting(void) {
     g_reported = 0, g_report = 0;
-    for (int i = 0; i < 35; i++) g_input_ms[i] = 0, g_moved_ms[i] = 0, g_frame_seen[i] = 0;
+    for (int i = 0; i < 35; i++) {
+        g_input_ms[i] = 0, g_moved_ms[i] = 0, g_frame_seen[i] = 0;
+        g_prev_grid[i] = 0, g_prev_x[i] = 0.0f, g_prev_y[i] = 0.0f, g_prev_fr[i] = 0;
+        uint32_t s0 = atomic_load_explicit(&g_guest_snaps[i].seq, memory_order_relaxed);
+        atomic_store_explicit(&g_guest_snaps[i].seq, s0 + 1u, memory_order_release);
+        g_guest_snaps[i].updated_ms = 0;
+        g_guest_snaps[i].queued_packets = 0;
+        g_guest_snaps[i].state.valid = false;
+        atomic_store_explicit(&g_guest_snaps[i].seq, s0 + 2u, memory_order_release);
+    }
     g_watch_switch_ms = 0;
 }
 

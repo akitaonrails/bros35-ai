@@ -44,7 +44,9 @@ static void merge_step_events(AiSimStepEvents *dst, const AiSimStepEvents *src) 
 static void step_single_bot(AiBotSlot *slot, int frames, int players_left, const uint8_t attackers[35]) {
     memset(&slot->tick_ev, 0, sizeof slot->tick_ev);
     slot->tick_ev.killer_id = 127;
+    slot->frame_buttons_count = 0;
     if (!slot->active || slot->sim.dead || frames <= 0) return;
+    if (frames > AI_MAX_STEP_FRAMES) frames = AI_MAX_STEP_FRAMES;
 
     int pid = slot->player_id;
     int atk_cnt = (pid >= 0 && pid < 35 && attackers) ? attackers[pid] : 0;
@@ -72,6 +74,7 @@ static void step_single_bot(AiBotSlot *slot, int frames, int players_left, const
         if (slot->sim.on_ground && slot->sim.prev_jump_btn && (btns & AI_BTN_JUMP)) {
             btns &= (uint8_t)~AI_BTN_JUMP;  // crisp landing re-jump
         }
+        slot->frame_buttons[slot->frame_buttons_count++] = btns;
 
         AiSimStepEvents ev;
         ai_sim_step(&slot->sim, btns, &ev);

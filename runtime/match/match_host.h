@@ -26,9 +26,11 @@ bool local_map_connect(uint32_t ip_net, uint16_t port, uint32_t *real_ip, uint16
 bool match_host_start(const char *data_dir, uint16_t *nex_port_out, uint16_t *relay_port_out);
 
 // Guest-side tile observation, spectating, and Discord status hooks (guest_tiles.c).
+typedef struct AiGuestSyncState AiGuestSyncState;
 void bots_hooks_init(void);
 bool bots_battle_presence(int *left, int *kos, bool *watching, bool *over);
 void bots_relay_connecting(void);
+bool bots_guest_read(int id, AiGuestSyncState *out, int32_t *out_queued_packets, uint64_t now_ms);
 
 typedef struct {
     int http;

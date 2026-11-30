@@ -15,10 +15,15 @@
 #include "../input_bind.h"
 #include "../settings.h"
 
-#define PLAY_INPUT 0x7000053a00ull  // (main: the course's controls, each frame - see above)
+#define PLAY_INPUT_102  0x7000053a00ull  // v1.0.2 CourseControls
+#define PLAY_INPUT_100  0x7000053510ull  // v1.0.0 CourseControls
+#define PLAY_INPUT_WORD 0xa9be4ff4u      // stp x20, x19, [sp, #-0x20]!
+#define OPTIONS_GOT_102 0xe00330u
+#define OPTIONS_GOT_100 0xdff320u
 #define FACE_SWITCH ((1u << BIND_A) | (1u << BIND_B) | (1u << BIND_X) | (1u << BIND_Y))
 
 static GuestFn g_play_input;
+static uint32_t g_options_got = OPTIONS_GOT_102;
 static _Atomic uint64_t g_play_frame;                  // the frame a course last read its controls (0: not yet)
 static _Atomic uint32_t g_jump = 1u << BIND_B, g_run = 1u << BIND_Y;  // the game's jump / dash buttons
 
@@ -50,9 +55,16 @@ static void rt_play_input(Cpu *c) {
 void playpad_hooks_init(void) {  // (each boot: game.c game_hooks_init)
     static bool hooked;
     if (hooked) return;
-    g_play_input = dispatch_lookup(PLAY_INPUT);
-    if (!g_play_input) { LOG("[input] the course's controls (%#llx) aren't in this game code\n", PLAY_INPUT); return; }
-    hle_override(PLAY_INPUT, rt_play_input, "course controls");
+    uint64_t addr = PLAY_INPUT_102;
+    g_options_got = OPTIONS_GOT_102;
+    g_play_input = (LD32(addr) == PLAY_INPUT_WORD) ? dispatch_lookup(addr) : NULL;
+    if (!g_play_input) {
+        addr = PLAY_INPUT_100;
+        g_options_got = OPTIONS_GOT_100;
+        g_play_input = (LD32(addr) == PLAY_INPUT_WORD) ? dispatch_lookup(addr) : NULL;
+    }
+    if (!g_play_input) { LOG("[input] the course's controls aren't in this game code\n"); return; }
+    hle_override(addr, rt_play_input, "course controls");
     hooked = true;
 }
 
@@ -63,7 +75,7 @@ uint64_t playpad_frame_seen(void) { return atomic_load(&g_play_frame); }
 static void options_read(void) {
     static bool done;
     if (done || atomic_load(&g_play_frame)) return;
-    uint64_t m = LD64(MAIN_BASE + 0xe00330), o = 0, p = 0, q = 0;
+    uint64_t m = LD64(MAIN_BASE + g_options_got), o = 0, p = 0, q = 0;
 #define OK(x) ((x) >= GUEST_LO && (x) < GUEST_HI && !((x) & 7))
     if (OK(m)) o = LD64(m);
     if (OK(o)) p = LD64(o + 0x38);

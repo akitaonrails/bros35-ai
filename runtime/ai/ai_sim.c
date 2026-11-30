@@ -4,7 +4,7 @@
 #include <math.h>
 #include <string.h>
 
-#define GOAL_COL       (AI_SIM_MAP_COLS - 10)
+#define GOAL_COL       (AI_SIM_SYNTH_COLS - 10)
 #define GOAL_X         ((float)(GOAL_COL * AI_SIM_TILE))
 #define BASE_GROUND_Y  192.0f
 #define PIT_GROUND_Y   320.0f
@@ -318,6 +318,7 @@ static void spawn_native_up_to(AiSim *sim, int max_col) {
 static void load_course(AiSim *sim, uint8_t course_id) {
     sim->current_course = course_id & 31;
     build_course_terrain(sim, sim->current_course);
+    sim->goal_x = GOAL_X;
     memset(sim->enemies, 0, sizeof sim->enemies);
     memset(sim->fireballs, 0, sizeof sim->fireballs);
     sim->spawned_col = 12;
@@ -329,6 +330,67 @@ static void load_course(AiSim *sim, uint8_t course_id) {
     sim->jump_hold = 0;
     sim->stomp_combo = 0;
     spawn_native_up_to(sim, 22);
+}
+
+void ai_sim_sync_guest(AiSim *sim, const AiGuestSyncState *gs) {
+    if (!sim || !gs || !gs->valid) return;
+    if (gs->dead) {
+        sim->dead = true;
+        return;
+    }
+
+    if (gs->grid_id != 0 && sim->guest_grid_id != gs->grid_id) {
+        if (sim->guest_grid_id != 0) {
+            sim->courses_cleared++;
+            sim->course_idx++;
+            sim->timer_s = fminf(sim->timer_s + 15.0f, 400.0f);
+            sim->coins += 10;
+        }
+        sim->guest_grid_id = gs->grid_id;
+        memcpy(sim->ground_y, gs->ground_y, sizeof sim->ground_y);
+        memcpy(sim->obstacle_h, gs->obstacle_h, sizeof sim->obstacle_h);
+        memset(sim->has_piranha, 0, sizeof sim->has_piranha);
+        sim->goal_x = gs->goal_x > 160.0f ? gs->goal_x : GOAL_X;
+    }
+
+    sim->guest_synced = true;
+    if (sim->timer_s > 0.0f) sim->dead = false;
+    sim->x = gs->x;
+    sim->y = gs->y;
+    sim->vx = gs->vx;
+    sim->vy = gs->vy;
+    sim->on_ground = gs->on_ground;
+    if (gs->powerup >= AI_POWER_SMALL && gs->powerup <= AI_POWER_STAR) {
+        sim->powerup = gs->powerup;
+    }
+
+    // Preserve PopEnemy attacker attribution across nearby synced entities
+    AiSimEnemy prev[AI_SIM_MAX_ENEMIES];
+    memcpy(prev, sim->enemies, sizeof prev);
+    memset(sim->enemies, 0, sizeof sim->enemies);
+
+    int n = gs->num_enemies;
+    if (n > AI_SIM_MAX_ENEMIES) n = AI_SIM_MAX_ENEMIES;
+    for (int i = 0; i < n; i++) {
+        AiSimEnemy *e = &sim->enemies[i];
+        uint8_t kind = gs->enemies[i].kind ? gs->enemies[i].kind : AI_ENEMY_GOOMBA;
+        uint8_t from = 127;
+        for (int j = 0; j < AI_SIM_MAX_ENEMIES; j++) {
+            if (!prev[j].active || prev[j].from_player >= 35) continue;
+            if (fabsf(prev[j].x - gs->enemies[i].x) < 28.0f && fabsf(prev[j].y - gs->enemies[i].y) < 36.0f) {
+                from = prev[j].from_player;
+                prev[j].active = false;
+                break;
+            }
+        }
+        init_enemy_entity(e, kind, gs->enemies[i].x, BASE_GROUND_Y, from);
+        e->x = gs->enemies[i].x;
+        e->y = gs->enemies[i].y;
+        if (fabsf(gs->enemies[i].vx) > 0.02f || fabsf(gs->enemies[i].vy) > 0.02f) {
+            e->vx = gs->enemies[i].vx;
+            e->vy = gs->enemies[i].vy;
+        }
+    }
 }
 
 void ai_sim_init(AiSim *sim, const uint8_t courses[35], int start_powerup, uint64_t seed) {
@@ -421,7 +483,8 @@ static void pop_queued_enemies(AiSim *sim, AiSimStepEvents *ev) {
     sim->q_count--;
 
     float spawn_x = sim->x + (float)sim_rand_in(&sim->rng, 168, 224);
-    if (spawn_x > GOAL_X - 32.0f) spawn_x = sim->x + 128.0f;
+    float lim_x = (sim->goal_x > 160.0f ? sim->goal_x : GOAL_X) - 32.0f;
+    if (spawn_x > lim_x) spawn_x = sim->x + 128.0f;
     int col = (int)(spawn_x / AI_SIM_TILE);
     if (col < 0) col = 0;
     if (col >= AI_SIM_MAP_COLS) col = AI_SIM_MAP_COLS - 1;
@@ -445,6 +508,15 @@ static void pop_queued_enemies(AiSim *sim, AiSimStepEvents *ev) {
 }
 
 static void kill_mario(AiSim *sim, uint8_t direct_from, AiSimStepEvents *ev) {
+    if (direct_from < 35) {
+        sim->last_hit_from = direct_from;
+        sim->last_hit_frame = sim->frame;
+    }
+    if (sim->guest_synced && sim->timer_s > 0.0f) {
+        // When synchronized to a live CRemotePlayer in guest RAM, authoritative knockout comes from
+        // CRemotePlayer's own CMario (MARIO_DEAD -> RPC_TILE_DEATH), except on countdown clock expiry.
+        return;
+    }
     sim->dead = true;
     uint8_t killer = direct_from;
     if (killer >= 35 && sim->last_hit_from < 35 && sim->frame - sim->last_hit_frame <= 240) {
@@ -616,8 +688,9 @@ void ai_sim_step(AiSim *sim, uint8_t buttons, AiSimStepEvents *ev) {
         return;
     }
 
-    // Course clear check (flagpole / castle axe)
-    if (sim->x >= GOAL_X) {
+    // Course clear check (flagpole / castle axe; in guest-synced mode, grid_id transition handles this)
+    float gx = sim->goal_x > 160.0f ? sim->goal_x : GOAL_X;
+    if (!sim->guest_synced && sim->x >= gx) {
         sim->courses_cleared++;
         sim->course_idx++;
         sim->timer_s = fminf(sim->timer_s + 15.0f, 400.0f);
@@ -628,7 +701,9 @@ void ai_sim_step(AiSim *sim, uint8_t buttons, AiSimStepEvents *ev) {
     }
 
     // Spawn native course enemies & queued PopEnemy swarm
-    spawn_native_up_to(sim, (int)(sim->x / AI_SIM_TILE) + 16);
+    if (!sim->guest_synced) {
+        spawn_native_up_to(sim, (int)(sim->x / AI_SIM_TILE) + 16);
+    }
     pop_queued_enemies(sim, ev);
 
     // Update fireballs

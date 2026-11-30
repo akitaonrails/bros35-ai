@@ -254,7 +254,8 @@ static void json_escape(char *out, size_t cap, const char *s) {
 extern int g_start_screen;  // (runtime/hle/game.c)
 bool game_in_play(void);    // (runtime/hle/game.c: a course takes input)
 bool bots_battle_presence(int *left, int *kos, bool *watching, bool *over);  // (runtime/match/guest_tiles.c)
-#define PRACTICE_SETTINGS 0xe00498u  // (main: Course Practice's course select - its +0x4 the course, 0-31: 1-1 to 8-4)
+#define PRACTICE_SETTINGS_102 0xe00498u
+#define PRACTICE_SETTINGS_100 0xdff488u
 
 // details, state and the players still in (Discord's "(12 of 35)"; -1: none)
 static void status_now(char *details, char *state, size_t cap, int *party) {
@@ -284,7 +285,8 @@ static void status_now(char *details, char *state, size_t cap, int *party) {
     } else if (game_in_play() || (practice_ms && now - practice_ms < 60000)) {
         if (game_in_play()) practice_ms = now;
         snprintf(details, cap, "Course Practice");
-        uint64_t s = LD64(MAIN_BASE + PRACTICE_SETTINGS);
+        uint32_t ps_off = (LD32(MAIN_BASE + 0x4c590) == 0x3942D008u) ? PRACTICE_SETTINGS_100 : PRACTICE_SETTINGS_102;
+        uint64_t s = LD64(MAIN_BASE + ps_off);
         uint32_t course = s >= GUEST_LO && s < GUEST_HI ? LD32(s + 4) : 99;
         if (course < 32) snprintf(state, cap, "Course %u-%u", course / 4 + 1, course % 4 + 1);
     } else snprintf(details, cap, "In the menus");

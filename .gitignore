@@ -15,6 +15,7 @@ save/
 /bros35.ini
 /bros35-player.id
 /larecomp.ini
+/ranking.txt
 # the Nextendo Network sign-in (runtime/net/nextendo.c) and its certificate authority
 /nextendo.dat
 /nextendo_ca.pem

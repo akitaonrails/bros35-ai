@@ -366,18 +366,20 @@ static void test_live_35_player_ai_battle_relay(void) {
         bw_free(&atk);
     }
 
-    int bot_targets = 0, bot_attacks = 0, bot_kos = 0;
+    int bot_inputs = 0, bot_targets = 0, bot_attacks = 0, bot_kos = 0;
     while (bot_kos < 34 && client_ws_recv_msg(s, &ws, &msg, &len)) {
         Br r = {msg, len, 0};
         br_get(&r, 2);
         int type = (int)br_get(&r, 8);
         int src = (int)br_get(&r, EG_N);
         if (src == 1) continue;
-        if (type == RPC_TARGET) bot_targets++;
+        if (type == RPC_INPUT) bot_inputs++;
+        else if (type == RPC_TARGET) bot_targets++;
         else if (type == RPC_ATTACK) bot_attacks++;
         else if (type == RPC_DEAD) bot_kos++;
     }
 
+    assert(bot_inputs >= 34);
     assert(bot_targets >= 34);
     assert(bot_attacks > 0);
     assert(bot_kos == 34);
@@ -385,8 +387,8 @@ static void test_live_35_player_ai_battle_relay(void) {
     sock_close(s);
     ws_reader_free(&ws);
     g_mcfg.bots_fast = false;
-    printf("PASS  live 35-player Eagle relay match (34 AI joins, %d targets, %d attacks, 34 KOs)\n",
-           bot_targets, bot_attacks);
+    printf("PASS  live 35-player Eagle relay match (34 AI joins, %d inputs, %d targets, %d attacks, 34 KOs)\n",
+           bot_inputs, bot_targets, bot_attacks);
 }
 
 int main(void) {
