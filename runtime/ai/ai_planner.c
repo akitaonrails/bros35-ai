@@ -27,6 +27,14 @@ static inline float obs_surface_at(const AiObs *obs, int mcol, float wx) {
     return obs->slice_ground_y[s] - obs->slice_step_h[s];
 }
 
+static inline float obs_ceil_at(const AiObs *obs, int mcol, float wx) {
+    int col = (int)(wx / 16.0f);
+    int s = col - mcol + 1;
+    if (s < 0) s = 0;
+    if (s >= AI_TERRAIN_SLICES) s = AI_TERRAIN_SLICES - 1;
+    return obs->slice_ceil_y[s];
+}
+
 void ai_planner_score_actions(const AiObs *obs, const AiPersona *persona, float out_scores[AI_NUM_ACTIONS],
                               bool *out_cornered) {
     int horizon = persona ? (int)persona->horizon_frames : 32;
@@ -84,6 +92,9 @@ void ai_planner_score_actions(const AiObs *obs, const AiPersona *persona, float 
 
         for (int f = 0; f < horizon; f++) {
             uint8_t btns = ai_action_to_buttons((uint8_t)act, f, (uint32_t)f);
+            if (obs->next_wall_h > 52.0f && act == ACT_RIGHT_RUN_JUMP_HIGH && f < 17) {
+                btns |= AI_BTN_JUMP;  // match ai_pool's sustained rising jump hold on 4-tile (64 px) guest pipes
+            }
             // Runway continuation: when a pit is still >16 px ahead, approaching on the ground is evaluated assuming
             // Mario will jump upon reaching the takeoff zone; once <=16 px from the ledge, only an explicit jump action jumps.
             if (allow_runway_jump && f >= 4) {
@@ -125,9 +136,16 @@ void ai_planner_score_actions(const AiObs *obs, const AiPersona *persona, float 
 
             bool jbtn = (btns & AI_BTN_JUMP) != 0;
             if (jbtn && !prev_jump && on_ground) {
-                mvy = -(fabsf(mvx) > 2.0f ? 5.15f : 4.75f);
+                if (obs->next_wall_h > 52.0f && act == ACT_RIGHT_RUN_JUMP_HIGH && fabsf(mvx) > 1.8f) {
+                    // Match Switch CMario's full running high-jump envelope (~68-80 px apex at ~50 px takeoff lead)
+                    // when approaching 4-tile (64 px) green pipes so bots take off 3 tiles before the pipe.
+                    mvy = -5.55f;
+                    jump_hold = 16;
+                } else {
+                    mvy = -(fabsf(mvx) > 2.0f ? 5.15f : 4.75f);
+                    jump_hold = 13;
+                }
                 on_ground = false;
-                jump_hold = 13;
             }
             prev_jump = jbtn;
 
@@ -152,6 +170,15 @@ void ai_planner_score_actions(const AiObs *obs, const AiPersona *persona, float 
                 }
                 if (mvy > 4.6f) mvy = 4.6f;
                 my += mvy;
+                if (mvy < 0.0f) {
+                    float c_y = fmaxf(obs_ceil_at(obs, mcol, mx - 4.0f), obs_ceil_at(obs, mcol, mx + 4.0f));
+                    float head_h = mario_hh * 2.0f;
+                    if (c_y > 16.0f && (my - head_h) < c_y && (prev_my - head_h) >= c_y - 8.0f) {
+                        my = c_y + head_h;
+                        mvy = 1.2f;
+                        jump_hold = 0;
+                    }
+                }
             } else {
                 float under = fminf(obs_surface_at(obs, mcol, mx - 4.0f), obs_surface_at(obs, mcol, mx + 4.0f));
                 if (under > my + 1.5f) {
@@ -327,12 +354,11 @@ AiDecision ai_decide(const AiObs *obs, const float obs_vec[AI_OBS_DIM], const Ai
         }
     }
 
-    // Amateur hesitation before wide pits or heavy swarms (briefly checks speed like a cautious human)
-    if (persona->hesitation_prob > 0.0f && obs->on_ground &&
-        ((obs->next_pit_dx < 44.0f && obs->next_pit_width >= 32.0f) || obs->num_threats >= 4)) {
+    // Amateur hesitation only when safe from immediate pits (never kill running speed right before a gap jump)
+    if (persona->hesitation_prob > 0.0f && obs->on_ground && obs->next_pit_dx > 64.0f && obs->num_threats >= 3) {
         if (rng_unit(rng_state) < persona->hesitation_prob) {
-            combined[ACT_IDLE] += 6.0f;
-            combined[ACT_FIRE_OR_BRAKE] += 5.0f;
+            combined[ACT_IDLE] += 4.5f;
+            combined[ACT_FIRE_OR_BRAKE] += 4.0f;
         }
     }
 
@@ -352,6 +378,11 @@ AiDecision ai_decide(const AiObs *obs, const float obs_vec[AI_OBS_DIM], const Ai
         float probs[AI_NUM_ACTIONS];
         float sum = 0.0f;
         for (int a = 0; a < AI_NUM_ACTIONS; a++) {
+            // Never sample an action whose kinematic rollout died when a surviving action exists
+            if (max_s > -20.0f && plan_scores[a] < -25.0f) {
+                probs[a] = 0.0f;
+                continue;
+            }
             float z = (combined[a] - max_s) * inv_t;
             probs[a] = z < -14.0f ? 0.0f : expf(z);
             sum += probs[a];

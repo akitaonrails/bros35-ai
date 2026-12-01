@@ -9,6 +9,7 @@ typedef struct {
     uint64_t match_seed;
     int difficulty;
     int8_t slot_for_id[35];
+    uint8_t course_order[35];
     AiBotSlot slots[AI_MAX_BOTS];
     int nslots;
 
@@ -65,9 +66,12 @@ static void say_add(LocalMatch *m, int host_node, const MatchPlayer *p) {
 
 static void say_start(LocalMatch *m, int host_node) {
     Bw w = {0};
-    uint32_t start_pick = (g_mcfg.course0 >= 0) ? 0u : (uint32_t)rnd_in(0, 34);
-    bw_put(&w, start_pick, 32);
-    for (int i = 0; i < 35; i++) bw_put(&w, (uint64_t)m->p[i].level, 8);
+    BotMatchCtx *ctx = m->ai_ctx;
+    bw_put(&w, 0, 32);
+    for (int i = 0; i < 35; i++) {
+        uint8_t lv = ctx ? ctx->course_order[i] : (uint8_t)(m->p[i].level & 31);
+        bw_put(&w, (uint64_t)lv, 8);
+    }
     for (int i = 0; i < 35; i++) bw_put(&w, 0, 1);
     local_match_send(m, host_node, RPC_START, &w);
     bw_free(&w);
@@ -240,19 +244,35 @@ static void assign_bots(LocalMatch *m) {
         slot++;
     }
     ctx->nslots = slot;
-    if (g_mcfg.course0 >= 0 && !m->is_human[0]) m->p[0].level = g_mcfg.course0 & 31;
 
-    // Initialize every bot's closed-loop 60 Hz course simulator from the 35-player course list
-    uint8_t base_courses[35];
-    for (int i = 0; i < 35; i++) base_courses[i] = (uint8_t)(m->p[i].level & 31);
+    // Build the 35-course match playlist so the player's chosen course ALWAYS starts first (course_order[0]),
+    // followed by a shuffled rotation of the 34 AI bots' voted courses.
+    int ord = 0;
+    if (g_mcfg.course0 >= 0) {
+        ctx->course_order[ord++] = (uint8_t)(g_mcfg.course0 & 31);
+    } else if (m->human_id >= 0 && m->human_id < 35) {
+        ctx->course_order[ord++] = (uint8_t)(m->p[m->human_id].level & 31);
+    }
+    uint8_t bot_courses[35];
+    int nbc = 0;
+    for (int i = 0; i < 35; i++) {
+        if (i == m->human_id && g_mcfg.course0 < 0) continue;
+        bot_courses[nbc++] = (uint8_t)(m->p[i].level & 31);
+    }
+    for (int i = nbc - 1; i > 0; i--) {
+        int j = rnd_in(0, i);
+        uint8_t tmp = bot_courses[i];
+        bot_courses[i] = bot_courses[j];
+        bot_courses[j] = tmp;
+    }
+    for (int i = 0; i < nbc && ord < 35; i++) ctx->course_order[ord++] = bot_courses[i];
+    while (ord < 35) ctx->course_order[ord++] = 0;
 
+    // Initialize every bot's closed-loop 60 Hz course simulator with the exact match course playlist
     for (int s = 0; s < ctx->nslots; s++) {
         AiBotSlot *bs = &ctx->slots[s];
-        uint8_t rotated[35];
-        int start_offset = g_mcfg.course0 >= 0 ? 0 : (bs->player_id % 35);
-        for (int k = 0; k < 35; k++) rotated[k] = base_courses[(start_offset + k) % 35];
         int start_pow = m->p[bs->player_id].item ? AI_POWER_SUPER : AI_POWER_SMALL;
-        ai_sim_init(&bs->sim, rotated, start_pow, bs->rng ^ 0x517CC1B727220A95ull);
+        ai_sim_init(&bs->sim, ctx->course_order, start_pow, bs->rng ^ 0x517CC1B727220A95ull);
     }
 }
 
@@ -385,6 +405,8 @@ static void *bots_sim_thread(void *arg) {
     pthread_mutex_lock(&m->lk);
     BotMatchCtx *ctx = m->ai_ctx;
     if (ctx && m->state == M_PLAYING) {
+        uint8_t init_keys[3];
+        for (int i = 0; i < 3; i++) init_keys[i] = ai_buttons_to_rpc_keys(AI_BTN_RIGHT | AI_BTN_RUN);
         for (int s = 0; s < ctx->nslots; s++) {
             int id = ctx->slots[s].player_id;
             int mode = ctx->slots[s].target_mode;
@@ -393,13 +415,15 @@ static void *bots_sim_thread(void *arg) {
             m->target_mode[id] = mode;
             ctx->prev_target_mode[id] = (uint8_t)mode;
             say_target(m, id, mode, mask);
+            // Pre-prime 1 compact 3-frame packet at GO! so bots start smoothly without deep queue lag
+            if (!g_mcfg.bots_idle) say_input(m, id, 3, init_keys);
         }
     }
     pthread_mutex_unlock(&m->lk);
 
     bool any_guest_live = false;
     for (;;) {
-        int sleep_dur = g_mcfg.bots_fast ? 60 : any_guest_live ? 75 : 200;
+        int sleep_dur = g_mcfg.bots_fast ? 60 : any_guest_live ? 15 : 180;
         if (!sleep_abortable_ms(m, sleep_dur, M_PLAYING)) {
             pthread_mutex_lock(&m->lk);
             m->bots_thread = false;
@@ -430,34 +454,42 @@ static void *bots_sim_thread(void *arg) {
             }
         }
 
-        // Sync live guest CRemotePlayer state (when running in-game) & drain staged opponent attacks
+        // Sync live guest CRemotePlayer state & demand-step only bots whose RPC_INPUT queue needs replenishing
         uint64_t now = mono_ms();
         int32_t queued_pkts[35] = {0};
+        bool guest_synced_bot[35] = {0};
         any_guest_live = false;
         for (int s = 0; s < ctx->nslots; s++) {
             AiBotSlot *bs = &ctx->slots[s];
             int id = bs->player_id;
+            bs->frame_buttons_count = 0;
+            memset(&bs->tick_ev, 0, sizeof bs->tick_ev);
+            bs->tick_ev.killer_id = 127;
+
             if (m->alive[id] && gs && bots_guest_read(id, gs, &queued_pkts[id], now)) {
                 any_guest_live = true;
+                guest_synced_bot[id] = true;
                 ai_sim_sync_guest(&bs->sim, gs);
             }
-            bs->active = m->alive[id] && !bs->sim.dead;
             for (uint8_t k = 0; k < ctx->pending_n[id]; k++) {
                 ai_sim_enqueue_enemy(&bs->sim, ctx->pending_in[id][k].kind, ctx->pending_in[id][k].from_player);
             }
             ctx->pending_n[id] = 0;
+
+            bool need_step = m->alive[id] && !bs->sim.dead && (!guest_synced_bot[id] || queued_pkts[id] <= 1);
+            bs->active = need_step;
             if (g_mcfg.bots_fast && bs->active) {
                 bs->sim.timer_s = bs->sim.timer_s > 6.0f ? 6.0f : bs->sim.timer_s;
             }
         }
 
-        // Step 5 frames (~83 ms tight closed-loop) when synchronized to guest tiles, or 12 frames headless
-        int frames = any_guest_live ? 5 : 12;
+        // Step 1 compact 3-frame RPC_INPUT packet (50 ms) when synced to guest tiles so reaction latency stays <= 4 frames
+        int frames = any_guest_live ? 3 : 12;
         if (g_mcfg.bots_fast) frames = 48;
         else if (!any_guest_live && m->human_out && m->human_watching < 0) frames = 36;
         pthread_mutex_unlock(&m->lk);
 
-        // Execute all 34 AI course simulations + tactical planners + micro-MLPs in parallel
+        // Execute all ready AI course simulations + tactical planners + micro-MLPs in parallel
         ai_pool_step_bots(pool, ctx->slots, ctx->nslots, frames, players_left, attackers);
 
         pthread_mutex_lock(&m->lk);
@@ -467,7 +499,7 @@ static void *bots_sim_thread(void *arg) {
             break;
         }
 
-        int human_atk_budget = 6;  // cap burst attacks hitting the human in a single 200 ms window
+        int human_atk_budget = 6;  // cap burst attacks hitting the human in a single window
         for (int s = 0; s < ctx->nslots; s++) {
             AiBotSlot *bs = &ctx->slots[s];
             int id = bs->player_id;
@@ -500,8 +532,8 @@ static void *bots_sim_thread(void *arg) {
                 say_pop(m, id, ev->popped[p].from_player, ev->popped[p].kind);
             }
 
-            // Stream 6-bit per-frame controller inputs (RPC_INPUT) to animate CRemotePlayer tiles & spectating
-            if (bs->frame_buttons_count > 0 && (!any_guest_live || queued_pkts[id] < 2)) {
+            // Emit every stepped frame 1-for-1 (demand gating above ensures queued_pkts[id] < 2, so zero frames are dropped!)
+            if (bs->frame_buttons_count > 0) {
                 emit_bot_inputs(m, id, bs->frame_buttons, bs->frame_buttons_count);
             }
 

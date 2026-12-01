@@ -106,7 +106,16 @@ static float g_prev_x[35], g_prev_y[35];
 static uint32_t g_prev_fr[35];
 static float g_cached_ground[35][AI_SIM_MAP_COLS];
 static float g_cached_obst[35][AI_SIM_MAP_COLS];
+static float g_cached_ceil[35][AI_SIM_MAP_COLS];
 static float g_cached_goal_x[35];
+
+typedef struct {
+    uint64_t ptr;
+    float x, y;
+    uint32_t fr;
+} GuestEntTrack;
+
+static GuestEntTrack g_ent_hist[35][12];
 
 static uint8_t guest_entity_kind(uint64_t ent, uint8_t fallback) {
     uint64_t vt = LD64(ent);
@@ -121,6 +130,18 @@ static uint8_t guest_entity_kind(uint64_t ent, uint8_t fallback) {
     return fallback;
 }
 
+static inline bool tile_is_solid(uint8_t b0, uint8_t b1) {
+    if (b0 == 0x02u) return false;                    // Floating / ground coins (02/0c) are collectible, not solid
+    if (b0 == 0x00u && b1 != 0x08u) return false;     // Hidden 1-UP / coin blocks (00/70) are air from the side/top
+    return (b1 & 0x08u) != 0 || b1 == 0x04u;          // Ground, pipes, stone, ?-blocks, treetops (&0x08), bricks (==0x04)
+}
+
+static inline bool cell_solid(uint64_t tiles, uint32_t gw, uint32_t gh, uint32_t c, uint32_t ty) {
+    if (ty >= gh) return false;
+    uint64_t off = (uint64_t)(ty * gw + c) * 2u;
+    return tile_is_solid(LD8(tiles + off), LD8(tiles + off + 1u));
+}
+
 static void extract_world_columns(int id, uint64_t grid) {
     uint32_t gh = LD32(grid + 0x00);
     uint32_t gw = LD32(grid + 0x04);
@@ -131,36 +152,53 @@ static void extract_world_columns(int id, uint64_t grid) {
     for (int c = 0; c < AI_SIM_MAP_COLS; c++) {
         g_cached_ground[id][c] = 192.0f;
         g_cached_obst[id][c] = 0.0f;
+        g_cached_ceil[id][c] = 0.0f;
     }
 
+    float prev_surf_y = 192.0f;
     for (int c = 0; c < cols; c++) {
-        bool base0 = (LD8(tiles + ((uint64_t)(0 * gw + (uint32_t)c) * 2u) + 1u) & 0x1cu) != 0;
-        bool base1 = (LD8(tiles + ((uint64_t)(1 * gw + (uint32_t)c) * 2u) + 1u) & 0x1cu) != 0;
+        uint32_t uc = (uint32_t)c;
+        bool base0 = cell_solid(tiles, gw, gh, uc, 0);
+        bool base1 = cell_solid(tiles, gw, gh, uc, 1);
         if (base0 || base1) {
             int top_ty = base1 ? 1 : 0;
             int h_above = 0;
-            for (uint32_t ty = (uint32_t)(top_ty + 1); ty < gh && ty <= 6; ty++) {
-                uint8_t fl = LD8(tiles + ((uint64_t)(ty * gw + (uint32_t)c) * 2u) + 1u);
-                if (!(fl & 0x1cu)) break;
+            for (uint32_t ty = (uint32_t)(top_ty + 1); ty < gh && ty <= 8; ty++) {
+                if (!cell_solid(tiles, gw, gh, uc, ty)) break;
                 h_above++;
             }
             g_cached_ground[id][c] = (top_ty == 1) ? 192.0f : 208.0f;
-            g_cached_obst[id][c] = (float)(h_above * 16);
+            float obst_h = (float)(h_above * 16);
+            g_cached_obst[id][c] = obst_h;
+            prev_surf_y = g_cached_ground[id][c] - obst_h;
+
+            // Detect overhead ?-blocks, brick rows, and low ceilings so ai_planner models head-bonk trajectories
+            for (uint32_t ty = (uint32_t)(top_ty + h_above + 2); ty < gh && ty <= 8; ty++) {
+                if (cell_solid(tiles, gw, gh, uc, ty)) {
+                    g_cached_ceil[id][c] = 224.0f - (float)(ty * 16);
+                    break;
+                }
+            }
         } else {
-            // Check elevated bridges / treetop / mushroom platforms (guest_ty 2..9)
+            // Open bottom (pit or lava): accept elevated treetop / bridge / stone islands only when they have >= 2 tiles
+            // of headroom directly above (rejecting castle/underground ceilings) and are reachable from prev_surf_y
+            // (rejecting high brick/?-block rows floating high over ground pits such as 1-1 col 86..87).
             int bridge_ty = -1;
-            for (uint32_t ty = 2; ty < gh && ty <= 9; ty++) {
-                uint8_t fl = LD8(tiles + ((uint64_t)(ty * gw + (uint32_t)c) * 2u) + 1u);
-                if (fl & 0x1cu) {
+            for (uint32_t ty = 1; ty < gh && ty <= 10; ty++) {
+                if (!cell_solid(tiles, gw, gh, uc, ty)) continue;
+                if (cell_solid(tiles, gw, gh, uc, ty + 1) || cell_solid(tiles, gw, gh, uc, ty + 2)) continue;
+                float cand_y = 224.0f - (float)((ty + 1) * 16);
+                if (prev_surf_y - cand_y <= 68.0f) {
                     bridge_ty = (int)ty;
                     break;
                 }
             }
-            if (bridge_ty >= 2) {
+            if (bridge_ty >= 1) {
                 g_cached_ground[id][c] = 224.0f - (float)((bridge_ty + 1) * 16);
                 g_cached_obst[id][c] = 0.0f;
+                prev_surf_y = g_cached_ground[id][c];
             } else {
-                g_cached_ground[id][c] = 320.0f;  // Open pit
+                g_cached_ground[id][c] = 320.0f;  // Open pit / lava
                 g_cached_obst[id][c] = 0.0f;
             }
         }
@@ -184,12 +222,12 @@ static void capture_guest_bot(uint64_t self, int id, uint64_t now) {
         extract_world_columns(id, grid);
     }
 
-    // [mario + 0x30] / [mario + 0x34] are Mario's exact world feet coordinates (1 NES px = 4.0 units;
-    // standing on 2-tile base ground gives raw_y = 128.0 -> my = 224.0 - 32.0 = 192.0 == BASE_GROUND_Y).
+    // [mario + 0x30] / [mario + 0x34] are Mario's world coordinates (1 NES px = 4.0 units; standing on 2-tile base
+    // ground gives raw_y = 156.0 -> 39.0 px, so 231.0 - raw_y * 0.25 == 192.0 == BASE_GROUND_Y).
     float raw_x = ld_f32(mario + 0x30);
     float raw_y = ld_f32(mario + 0x34);
     float mx = raw_x * 0.25f;
-    float my = 224.0f - raw_y * 0.25f;
+    float my = 231.0f - raw_y * 0.25f;
 
     float vx = 0.0f, vy = 0.0f;
     if (g_prev_fr[id] > 0 && fr > g_prev_fr[id] && fr - g_prev_fr[id] <= 30) {
@@ -220,32 +258,64 @@ static void capture_guest_bot(uint64_t self, int id, uint64_t now) {
                  ? 320.0f
                  : (g_cached_ground[id][mcol] - g_cached_obst[id][mcol]);
     bool on_ground = LD8(mario + 0x210) != 0 ||
-                     (surf_y < 240.0f && fabsf(my - surf_y) <= 2.5f && vy >= -0.35f);
-    if (on_ground && surf_y < 240.0f && fabsf(my - surf_y) <= 2.5f) {
+                     (surf_y < 240.0f && fabsf(my - surf_y) <= 3.5f && vy >= -0.45f && vy <= 0.65f);
+    if (on_ground && surf_y < 240.0f && fabsf(my - surf_y) <= 3.5f) {
         my = surf_y;
     }
 
     AiGuestEnemy ents[AI_SIM_MAX_ENEMIES];
+    GuestEntTrack next_hist[12] = {0};
+    int nhist = 0;
     int nents = 0;
-    static const uint32_t k_lists[2] = {0x58, 0x68};
-    static const uint8_t k_fallbacks[2] = {AI_ENEMY_GOOMBA, AI_ENEMY_HAMMER_PROJ};
-    for (int li = 0; li < 2 && nents < AI_SIM_MAX_ENEMIES; li++) {
+    static const uint32_t k_lists[3] = {0x58, 0x68, 0x78};
+    static const uint8_t k_fallbacks[3] = {AI_ENEMY_GOOMBA, AI_ENEMY_HAMMER_PROJ, AI_ENEMY_PIRANHA};
+    for (int li = 0; li < 3 && nents < AI_SIM_MAX_ENEMIES; li++) {
         uint64_t node = LD64(self + k_lists[li]);
         for (int guard = 0; guard < 32 && guest_ok(node, 7) && nents < AI_SIM_MAX_ENEMIES; guard++) {
             uint64_t ent = LD64(node + 0x18);
             node = LD64(node + 0x08);
-            if (!guest_ok(ent, 7) || LD8(ent + 9) != 0) continue;
+            if (!guest_ok(ent, 7) || ent == mario || LD8(ent + 9) != 0) continue;
+            uint64_t col = LD64(ent + 0x38);
+            if (guest_ok(col, 7) && LD8(col + 8) == 0) continue;  // collider disabled (squished Goomba / retracted Piranha)
+
             float ex = ld_f32(ent + 0x30) * 0.25f;
-            float ey = 224.0f - ld_f32(ent + 0x34) * 0.25f - 7.5f;
+            float ey = 231.0f - ld_f32(ent + 0x34) * 0.25f - 8.0f;
             if (ex < mx - 96.0f || ex > mx + 240.0f) continue;
-            ents[nents].kind = (li == 1) ? AI_ENEMY_HAMMER_PROJ : guest_entity_kind(ent, k_fallbacks[li]);
-            ents[nents].x = ex;
-            ents[nents].y = ey;
-            ents[nents].vx = (ents[nents].kind == AI_ENEMY_BULLET_BILL) ? -2.2f : -0.75f;
-            ents[nents].vy = 0.0f;
+
+            uint8_t kind = (li == 1) ? AI_ENEMY_HAMMER_PROJ : guest_entity_kind(ent, k_fallbacks[li]);
+            float evx = (kind == AI_ENEMY_PIRANHA || kind == AI_ENEMY_PODOBOO) ? 0.0f
+                      : (kind == AI_ENEMY_BULLET_BILL) ? -2.2f : -0.75f;
+            float evy = 0.0f;
+
+            // Measure exact real-time velocity (vx, vy) from entity heap pointer across consecutive frames
+            for (int h = 0; h < 12; h++) {
+                if (g_ent_hist[id][h].ptr == ent && fr > g_ent_hist[id][h].fr && fr - g_ent_hist[id][h].fr <= 24) {
+                    float inv_ef = 1.0f / (float)(fr - g_ent_hist[id][h].fr);
+                    float dx_f = (ex - g_ent_hist[id][h].x) * inv_ef;
+                    float dy_f = (ey - g_ent_hist[id][h].y) * inv_ef;
+                    if (fabsf(dx_f) <= 5.0f) evx = dx_f;
+                    if (fabsf(dy_f) <= 6.0f) evy = dy_f;
+                    break;
+                }
+            }
+            if (nhist < 12) {
+                next_hist[nhist++] = (GuestEntTrack){.ptr = ent, .x = ex, .y = ey, .fr = fr};
+            }
+
+            // Treat fast-sliding Koopa/Buzzy shells (|vx| > 1.9 px/f) as lethal hazards to jump cleanly over
+            if ((kind == AI_ENEMY_KOOPA_G || kind == AI_ENEMY_KOOPA_R || kind == AI_ENEMY_BUZZY) && fabsf(evx) > 1.9f) {
+                kind = AI_ENEMY_SPINY;
+            }
+
+            ents[nents].kind = kind;
+            ents[nents].x = ex + evx * 2.5f;
+            ents[nents].y = ey + evy * 2.0f;
+            ents[nents].vx = evx;
+            ents[nents].vy = evy;
             nents++;
         }
     }
+    memcpy(g_ent_hist[id], next_hist, sizeof next_hist);
 
     uint32_t s0 = atomic_load_explicit(&slot->seq, memory_order_relaxed);
     atomic_store_explicit(&slot->seq, s0 + 1u, memory_order_release);
@@ -258,6 +328,7 @@ static void capture_guest_bot(uint64_t self, int id, uint64_t now) {
     slot->state.goal_x = g_cached_goal_x[id];
     memcpy(slot->state.ground_y, g_cached_ground[id], sizeof slot->state.ground_y);
     memcpy(slot->state.obstacle_h, g_cached_obst[id], sizeof slot->state.obstacle_h);
+    memcpy(slot->state.ceil_y, g_cached_ceil[id], sizeof slot->state.ceil_y);
     slot->state.x = mx;
     slot->state.y = my;
     slot->state.vx = vx;
@@ -316,9 +387,10 @@ static void battle_presence(uint64_t mgr) {
 
 static void rt_remote_waiting(Cpu *c) {
     uint64_t self = c->x[0];
-    // Eliminate the 30-frame online jitter countdown on local 127.0.0.1 loopback AI opponents
-    if (is_remote(self) && (int32_t)LD32(self + 0x228) > 0 && (int32_t)LD32(self + 0x234) > 0) {
-        ST32(self + 0x234, 0);
+    // Eliminate the 30-frame online jitter countdown and prevent 2x catch-up frame skipping on local AI opponents
+    if (is_remote(self) && (int32_t)LD32(self + 0x228) > 0) {
+        if ((int32_t)LD32(self + 0x234) > 0) ST32(self + 0x234, 0);
+        if ((int32_t)LD32(self + 0x22c) > 0) ST32(self + 0x22c, 0);
     }
     g_remote_waiting(c);
     uint64_t now = tile_now_ms();
@@ -511,6 +583,7 @@ RT_ON_RESET(bots_tiles_reset) {
 
 void bots_relay_connecting(void) {
     g_reported = 0, g_report = 0;
+    memset(g_ent_hist, 0, sizeof g_ent_hist);
     for (int i = 0; i < 35; i++) {
         g_input_ms[i] = 0, g_moved_ms[i] = 0, g_frame_seen[i] = 0;
         g_prev_grid[i] = 0, g_prev_x[i] = 0.0f, g_prev_y[i] = 0.0f, g_prev_fr[i] = 0;

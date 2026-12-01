@@ -349,6 +349,7 @@ void ai_sim_sync_guest(AiSim *sim, const AiGuestSyncState *gs) {
         sim->guest_grid_id = gs->grid_id;
         memcpy(sim->ground_y, gs->ground_y, sizeof sim->ground_y);
         memcpy(sim->obstacle_h, gs->obstacle_h, sizeof sim->obstacle_h);
+        memcpy(sim->ceil_y, gs->ceil_y, sizeof sim->ceil_y);
         memset(sim->has_piranha, 0, sizeof sim->has_piranha);
         sim->goal_x = gs->goal_x > 160.0f ? gs->goal_x : GOAL_X;
     }
@@ -360,6 +361,11 @@ void ai_sim_sync_guest(AiSim *sim, const AiGuestSyncState *gs) {
     sim->vx = gs->vx;
     sim->vy = gs->vy;
     sim->on_ground = gs->on_ground;
+    if (gs->on_ground) {
+        sim->jump_hold = 0;
+    } else if (gs->vy < -0.5f && sim->prev_jump_btn && sim->jump_hold == 0) {
+        sim->jump_hold = 10;  // keep upward hold budget alive across mid-air guest syncs
+    }
     if (gs->powerup >= AI_POWER_SMALL && gs->powerup <= AI_POWER_STAR) {
         sim->powerup = gs->powerup;
     }
@@ -967,6 +973,7 @@ void ai_sim_observe(const AiSim *sim, int max_enemies, int players_left, int att
         bool pit = gy > 240.0f;
         obs->slice_ground_y[s] = gy;
         obs->slice_step_h[s] = oh;
+        obs->slice_ceil_y[s] = sim->ceil_y[c];
         obs->slice_pit[s] = pit;
 
         float col_left_dx = (float)(c * AI_SIM_TILE) - sim->x;

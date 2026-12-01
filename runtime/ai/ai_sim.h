@@ -61,6 +61,7 @@ typedef struct {
     // Terrain columns (16 px each): ground_y (>240 = pit) and obstacle/pipe height above ground
     float ground_y[AI_SIM_MAP_COLS];
     float obstacle_h[AI_SIM_MAP_COLS];
+    float ceil_y[AI_SIM_MAP_COLS];
     bool has_piranha[AI_SIM_MAP_COLS];
     float goal_x;                // Flagpole / axe X coordinate (pixels)
     bool guest_synced;           // True when synchronized to a live CRemotePlayer in Switch guest RAM
@@ -115,6 +116,7 @@ typedef struct AiGuestSyncState {
     float goal_x;
     float ground_y[AI_SIM_MAP_COLS];
     float obstacle_h[AI_SIM_MAP_COLS];
+    float ceil_y[AI_SIM_MAP_COLS];
     float x, y, vx, vy;
     bool on_ground;
     int powerup;

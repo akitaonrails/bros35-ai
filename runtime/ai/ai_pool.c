@@ -41,6 +41,10 @@ static void merge_step_events(AiSimStepEvents *dst, const AiSimStepEvents *src) 
     }
 }
 
+static inline bool is_high_jump_action(uint8_t act) {
+    return act == ACT_RIGHT_JUMP_HIGH || act == ACT_RIGHT_RUN_JUMP_HIGH || act == ACT_LEFT_JUMP;
+}
+
 static void step_single_bot(AiBotSlot *slot, int frames, int players_left, const uint8_t attackers[35]) {
     memset(&slot->tick_ev, 0, sizeof slot->tick_ev);
     slot->tick_ev.killer_id = 127;
@@ -52,7 +56,31 @@ static void step_single_bot(AiBotSlot *slot, int frames, int players_left, const
     int atk_cnt = (pid >= 0 && pid < 35 && attackers) ? attackers[pid] : 0;
 
     for (int f = 0; f < frames && !slot->sim.dead; f++) {
-        if (slot->action_age == 0 || slot->action_age >= slot->persona.decision_period) {
+        // Track genuine forward progress past obstacles (never reset during leftward unstick backsteps)
+        bool trying_right = slot->current_action >= ACT_RIGHT_WALK && slot->current_action <= ACT_RIGHT_RUN_JUMP_HIGH;
+        if (slot->sim.x > slot->last_progress_x + 4.0f || slot->sim.x < slot->last_progress_x - 96.0f ||
+            (!slot->sim.guest_synced && !trying_right)) {
+            if (slot->sim.x > slot->last_progress_x + 4.0f || slot->sim.x < slot->last_progress_x - 96.0f) {
+                slot->last_progress_x = slot->sim.x;
+            }
+            slot->stuck_frames = 0;
+        } else if ((slot->sim.on_ground || slot->sim.guest_synced) && slot->stuck_frames < 2000) {
+            slot->stuck_frames++;
+        }
+
+        // Sustain Jump across the ~3-frame CRemotePlayer queue lead + full NES upward ascent (~24-28 frames)
+        // so 2-, 3-, and 4-tile (64 px) green pipes and wide cliffs clear cleanly on the first jump.
+        bool rising_high_jump = false;
+        if (is_high_jump_action(slot->current_action)) {
+            if (slot->sim.guest_synced) {
+                rising_high_jump = (slot->jump_hold_sent > 0 && slot->jump_hold_sent < 26) &&
+                                   (slot->jump_hold_sent < 8 || (!slot->sim.on_ground && slot->sim.vy <= 0.10f));
+            } else {
+                rising_high_jump = !slot->sim.on_ground && slot->sim.vy < -0.05f && slot->action_age < 20;
+            }
+        }
+
+        if (!rising_high_jump && (slot->action_age == 0 || slot->action_age >= slot->persona.decision_period)) {
             AiObs obs;
             float obs_vec[AI_OBS_DIM];
             ai_sim_observe(&slot->sim, slot->persona.max_tracked_enemies, players_left, atk_cnt,
@@ -71,16 +99,53 @@ static void step_single_bot(AiBotSlot *slot, int frames, int players_left, const
         }
 
         uint8_t btns = ai_action_to_buttons(slot->current_action, slot->action_age, slot->sim.frame);
-        if (slot->sim.on_ground && slot->sim.prev_jump_btn && (btns & AI_BTN_JUMP)) {
-            btns &= (uint8_t)~AI_BTN_JUMP;  // crisp landing re-jump
+        if (slot->sim.guest_synced && rising_high_jump) {
+            btns |= AI_BTN_JUMP;
         }
+
+        // Automatic pipe/step unstick maneuver: 24-frame run-back (~48 px) + 16-frame sprint run-up + 26-frame high jump
+        uint16_t unstick_thr = slot->sim.guest_synced ? 24 : 26;
+        if (slot->stuck_frames >= unstick_thr) {
+            uint8_t phase = (uint8_t)((slot->stuck_frames - unstick_thr) % 70u);
+            if (phase < 24) {
+                btns = AI_BTN_LEFT | AI_BTN_RUN;
+            } else if (phase < 40) {
+                btns = AI_BTN_RIGHT | AI_BTN_RUN;
+            } else if (phase < 66) {
+                btns = AI_BTN_RIGHT | AI_BTN_RUN | AI_BTN_JUMP;
+            } else {
+                btns = AI_BTN_RIGHT | AI_BTN_RUN;
+            }
+        }
+
+        if (slot->sim.guest_synced) {
+            // Release JUMP cleanly at apex / after landing (never yank JUMP during the first 8 queued takeoff frames!)
+            if (slot->jump_cooldown > 0) {
+                btns &= (uint8_t)~AI_BTN_JUMP;
+                slot->jump_cooldown--;
+                slot->jump_hold_sent = 0;
+            } else if (slot->jump_hold_sent > 0 && !(btns & AI_BTN_JUMP)) {
+                slot->jump_cooldown = 3;
+                slot->jump_hold_sent = 0;
+            } else if ((btns & AI_BTN_JUMP) && slot->jump_hold_sent >= 10 &&
+                       ((slot->sim.on_ground && slot->sim.vy >= -0.1f) || slot->jump_hold_sent >= 28)) {
+                btns &= (uint8_t)~AI_BTN_JUMP;
+                slot->jump_cooldown = 3;
+                slot->jump_hold_sent = 0;
+            } else if (btns & AI_BTN_JUMP) {
+                if (slot->jump_hold_sent < 250) slot->jump_hold_sent++;
+            }
+        } else if (slot->sim.on_ground && slot->sim.prev_jump_btn && (btns & AI_BTN_JUMP)) {
+            btns &= (uint8_t)~AI_BTN_JUMP;
+        }
+
         slot->frame_buttons[slot->frame_buttons_count++] = btns;
 
         AiSimStepEvents ev;
         ai_sim_step(&slot->sim, btns, &ev);
         merge_step_events(&slot->tick_ev, &ev);
 
-        slot->action_age++;
+        if (slot->action_age < 250) slot->action_age++;
         if (slot->since_retarget < 60000) slot->since_retarget++;
     }
 

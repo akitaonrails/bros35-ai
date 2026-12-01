@@ -17,6 +17,10 @@ typedef struct {
     uint64_t rng;
     uint8_t current_action;
     uint8_t action_age;
+    uint8_t jump_cooldown;   // Enforces >= 4 frames of JUMP=0 between jumps so buffered CRemotePlayer always sees 0->1
+    uint8_t jump_hold_sent;  // Consecutive frames AI_BTN_JUMP has been emitted on the current jump
+    uint16_t stuck_frames;   // Consecutive frames without rightward progress past max X (triggers backstep + high jump)
+    float last_progress_x;
     uint8_t target_mode;
     uint16_t since_retarget;
     uint8_t frame_buttons[AI_MAX_STEP_FRAMES];

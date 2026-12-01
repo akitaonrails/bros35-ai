@@ -120,6 +120,7 @@ typedef struct {
     // Terrain slices from dx = -16 to +160 px (16 px per column)
     float slice_ground_y[AI_TERRAIN_SLICES];  // > 240 means pit
     float slice_step_h[AI_TERRAIN_SLICES];    // Obstacle/pipe height above ground (pixels)
+    float slice_ceil_y[AI_TERRAIN_SLICES];    // Overhead block/ceiling bottom Y (0 = open sky)
     bool slice_pit[AI_TERRAIN_SLICES];
     float next_pit_dx;                        // Distance to next pit start (999 if none within 176 px)
     float next_pit_width;
