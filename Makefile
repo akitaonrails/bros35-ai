@@ -54,6 +54,8 @@ B         ?= build
 MACOS_MIN ?=
 ifeq ($(PLATFORM),macos)
 DEPS      ?= $(if $(wildcard build/deps/lib/libvulkan.1.dylib),$(CURDIR)/build/deps)
+else ifeq ($(PLATFORM),linux)
+DEPS      ?= $(if $(wildcard build/linux/$(ARCH)/deps/lib/libSDL3.so),$(CURDIR)/build/linux/$(ARCH)/deps)
 endif
 DEPS      ?=
 MINFLAG  := $(if $(MACOS_MIN),-mmacosx-version-min=$(MACOS_MIN))
@@ -388,6 +390,12 @@ build/gen-venv/.ok:
 # Linux: build/dist/bros35-<version>-linux-<arch>.AppImage, built in Ubuntu 22.04 containers (podman) with SDL3, LGPL
 # FFmpeg, shaderc and the game code generator helper inside; the Vulkan loader and GPU drivers are the system's.
 # `make appimage` (ARCH: this machine's, or aarch64 cross-compiled), `make appimages` both. See docs/linux.md.
+setup-linux:
+	tools/setup_linux.sh
+setup-windows:
+	powershell.exe -ExecutionPolicy Bypass -File tools/setup_windows.ps1
+deps-linux:
+	tools/linux/build_deps.sh $(ARCH)
 appimage:
 	tools/linux/appimage.sh $(ARCH)
 appimages:
@@ -398,16 +406,19 @@ AI_SRC         := $(wildcard runtime/ai/*.c)
 MATCH_TEST_SRC := runtime/match/nexwire.c runtime/match/match_util.c runtime/match/match_ws.c \
                   runtime/match/match_ranking.c runtime/match/match_nex.c runtime/match/match_session.c \
                   runtime/match/match_bots.c runtime/match/match_host.c $(AI_SRC)
+TEST_EXT       := $(if $(filter windows,$(PLATFORM)),.exe)
+MATCH_LIBS     := -lm $(if $(filter windows,$(PLATFORM)),-lws2_32 -lbcrypt)
+CHECK_PY       := $(or $(PY),$(shell command -v python3 2>/dev/null || command -v python 2>/dev/null))
 
 check: $(EXE)
 	@mkdir -p $(B)/tests
-	$(CC) -Wall -Wextra -Iruntime tools/test_launcher_cli.c runtime/launcher_cli.c -o $(B)/tests/test_launcher_cli
-	$(CC) -O2 -pthread -Wno-format -Iruntime tools/test_condvar.c -o $(B)/tests/test_condvar
-	$(CC) -O2 -pthread -Wall -Wextra -DMATCH_STANDALONE_TEST -Iruntime tools/test_local_match.c $(MATCH_TEST_SRC) -o $(B)/tests/test_local_match -lm
-	$(CC) -O2 -pthread -Wall -Wextra -Iruntime tools/test_ai_bots.c $(AI_SRC) -o $(B)/tests/test_ai_bots -lm
-	$(B)/tests/test_condvar
-	$(B)/tests/test_local_match
-	$(B)/tests/test_ai_bots
-	python3 tools/test_recomplauncher.py --exe $(EXE) --parser $(B)/tests/test_launcher_cli -v
+	$(CC) -Wall -Wextra -Iruntime tools/test_launcher_cli.c runtime/launcher_cli.c -o $(B)/tests/test_launcher_cli$(TEST_EXT)
+	$(CC) -O2 -pthread -Wno-format -Iruntime tools/test_condvar.c -o $(B)/tests/test_condvar$(TEST_EXT)
+	$(CC) -O2 -pthread -Wall -Wextra -DMATCH_STANDALONE_TEST -Iruntime tools/test_local_match.c $(MATCH_TEST_SRC) -o $(B)/tests/test_local_match$(TEST_EXT) $(MATCH_LIBS)
+	$(CC) -O2 -pthread -Wall -Wextra -Iruntime tools/test_ai_bots.c $(AI_SRC) -o $(B)/tests/test_ai_bots$(TEST_EXT) -lm
+	$(B)/tests/test_condvar$(TEST_EXT)
+	$(B)/tests/test_local_match$(TEST_EXT)
+	$(B)/tests/test_ai_bots$(TEST_EXT)
+	$(CHECK_PY) -X utf8 tools/test_recomplauncher.py --exe $(EXE) --parser $(B)/tests/test_launcher_cli$(TEST_EXT) -v
 
-.PHONY: dmg all gen gen-helper gen-objs runtime-objs deps deps-windows app dist appimage appimages check
+.PHONY: dmg all gen gen-helper gen-objs runtime-objs deps deps-linux deps-windows setup-linux setup-windows app dist appimage appimages check

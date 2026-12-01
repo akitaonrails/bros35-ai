@@ -2,6 +2,8 @@
 #include "gamebuild.h"
 
 #include <pthread.h>
+#include <signal.h>
+#include <stdatomic.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -28,25 +30,51 @@
 #endif
 
 // ------------------------------------------------------------------ child processes
-// Every one running, so that quitting mid-build ends them too (atexit) instead of leaving compilers behind.
+// Every one running, so that quitting or crashing mid-build ends them too instead of leaving compilers behind.
 #define MAX_PROCS 80
 static pthread_mutex_t g_plock = PTHREAD_MUTEX_INITIALIZER;
-static PlatProc g_procs[MAX_PROCS];
-static int g_nprocs;
+static _Atomic uintptr_t g_procs[MAX_PROCS];
 static bool g_quitting;
+
+// Async-signal-safe cleanup invoked from fatal crash handlers / termination signals on POSIX.
+void gamebuild_kill_children_async_safe(void) {
+#ifndef _WIN32  // (Windows uses a kernel Job Object with JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE)
+    for (int i = 0; i < MAX_PROCS; i++) {
+        uintptr_t p = atomic_exchange_explicit(&g_procs[i], 0, memory_order_relaxed);
+        if (p) kill(-(pid_t)p, SIGKILL);
+    }
+#endif
+}
+
+#ifndef _WIN32
+static void on_term_signal(int sig) {
+    gamebuild_kill_children_async_safe();
+    signal(sig, SIG_DFL);
+    raise(sig);
+}
+#endif
 
 static void end_all(void) {
     pthread_mutex_lock(&g_plock);
     g_quitting = true;
-    for (int i = 0; i < g_nprocs; i++) plat_proc_kill(g_procs[i]);
-    g_nprocs = 0;
+    for (int i = 0; i < MAX_PROCS; i++) {
+        uintptr_t p = atomic_exchange_explicit(&g_procs[i], 0, memory_order_relaxed);
+        if (p) plat_proc_kill((PlatProc)p);
+    }
     pthread_mutex_unlock(&g_plock);
 }
 
 static PlatProc spawn(char **argv, const char *log) {
     pthread_mutex_lock(&g_plock);
     PlatProc p = g_quitting ? 0 : plat_spawn((const char *const *)argv, log, false);
-    if (p && g_nprocs < MAX_PROCS) g_procs[g_nprocs++] = p;
+    if (p) {
+        for (int i = 0; i < MAX_PROCS; i++) {
+            if (atomic_load_explicit(&g_procs[i], memory_order_relaxed) == 0) {
+                atomic_store_explicit(&g_procs[i], (uintptr_t)p, memory_order_relaxed);
+                break;
+            }
+        }
+    }
     pthread_mutex_unlock(&g_plock);
     return p;
 }
@@ -55,9 +83,14 @@ static PlatProc spawn(char **argv, const char *log) {
 static int finished(PlatProc p) {
     pthread_mutex_lock(&g_plock);
     int r = plat_proc_wait(p, false);
-    if (r >= 0)
-        for (int i = 0; i < g_nprocs; i++)
-            if (g_procs[i] == p) { g_procs[i] = g_procs[--g_nprocs]; break; }
+    if (r >= 0) {
+        for (int i = 0; i < MAX_PROCS; i++) {
+            if (atomic_load_explicit(&g_procs[i], memory_order_relaxed) == (uintptr_t)p) {
+                atomic_store_explicit(&g_procs[i], 0, memory_order_relaxed);
+                break;
+            }
+        }
+    }
     pthread_mutex_unlock(&g_plock);
     return r;
 }
@@ -65,8 +98,13 @@ static int finished(PlatProc p) {
 static void stop(PlatProc p) {  // ends one that is still running, then forgotten
     pthread_mutex_lock(&g_plock);
     bool ours = false;
-    for (int i = 0; i < g_nprocs; i++)
-        if (g_procs[i] == p) { g_procs[i] = g_procs[--g_nprocs]; ours = true; break; }
+    for (int i = 0; i < MAX_PROCS; i++) {
+        if (atomic_load_explicit(&g_procs[i], memory_order_relaxed) == (uintptr_t)p) {
+            atomic_store_explicit(&g_procs[i], 0, memory_order_relaxed);
+            ours = true;
+            break;
+        }
+    }
     pthread_mutex_unlock(&g_plock);
     if (ours) plat_proc_kill(p);
 }
@@ -290,7 +328,15 @@ static PlatProc start_compile(const Tools *t, const Unit *u) {
 bool gamebuild_run(const char *game_dir, const GameBuildOpts *o, char *why, size_t why_size) {
     uint64_t t0 = plat_now_ns();
     static bool registered;
-    if (!registered) registered = true, atexit(end_all);
+    if (!registered) {
+        registered = true;
+        atexit(end_all);
+#ifndef _WIN32
+        signal(SIGINT, on_term_signal);
+        signal(SIGTERM, on_term_signal);
+        signal(SIGHUP, on_term_signal);
+#endif
+    }
     Tools t;
     if (!find_tools(&t)) {
         snprintf(why, why_size, "the game code builder is missing from this copy of bros35");

@@ -52,13 +52,10 @@ jobs:
             mingw-w64-ucrt-x86_64-ffmpeg
             mingw-w64-ucrt-x86_64-vulkan-devel
             mingw-w64-ucrt-x86_64-shaderc
+            mingw-w64-ucrt-x86_64-zstd
             mingw-w64-ucrt-x86_64-vulkan-memory-allocator
-      - name: Build runtime without game content
-        run: make -j2 build/bros35.exe
-      - name: Run native parser and headless setup tests
-        run: |
-          clang -Wall -Wextra -Iruntime tools/test_launcher_cli.c runtime/launcher_cli.c build/rt/platform/windows_rc.o -o build/test_launcher_cli.exe
-          python -X utf8 tools/test_recomplauncher.py --exe build/bros35.exe --parser build/test_launcher_cli.exe -v
+      - name: Build runtime and run test suite on Windows
+        run: make -j2 check
       - name: Stage runtime and manifest for review
         run: |
           mkdir -p build/launcher-review

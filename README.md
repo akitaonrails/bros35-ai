@@ -12,7 +12,7 @@ including the Steam Deck, with an experimental Android build. The game's code is
 
 Nintendo shut the game's servers down on March 31, 2021. **bros35-ai** brings **35-Player Battle** back completely offline against **34 parallel local AI opponents** that play, stomp, spend coins, and react dynamically to enemy swarms like amateur human players, and **Course Practice** works offline with every course open.
 
-> **No game files are included.** You need your own copy of Super Mario Bros. 35 for Nintendo Switch, version 1.0.2.
+> **No game files are included.** You need your own copy of Super Mario Bros. 35 for Nintendo Switch (v1.0.2 or v1.0.0).
 
 ## Reporting a problem
 
@@ -81,8 +81,7 @@ Discord or anywhere else - with its **Bug report** or **Feature request** form. 
 - **Android (experimental):** a 64-bit ARM phone with Vulkan 1.3 (Android 13 or newer) - see [Android](#android).
 - A CPU with SSE4.2 (AVX2 runs the game code faster) and a GPU with a Vulkan 1.3 driver.
 - About 1 GB of disk space once set up, plus about 2 GB while the setup builds the game code.
-- Your own Super Mario Bros. 35 v1.0.2 game files: the `exefs` and `romfs` folders of the game with its 1.0.2 update,
-  extracted from your own dump with your usual Switch tools, or a `.nup` package of it. bros35 never asks for keys.
+- Your own Super Mario Bros. 35 game files (v1.0.2 or v1.0.0): the `exefs` and `romfs` folders extracted from your own dump with your usual Switch tools, or a `.nup` package of it. bros35 never asks for keys.
 
 ## Getting started
 
@@ -140,6 +139,31 @@ game code with a compiler), so the game code is built on a computer and copied o
 
 `--play` goes straight into the game (for Steam's launch options, Playnite and other launchers). Until the game files
 are set up, the start screen opens as usual.
+
+## Building from source (Linux & Windows)
+
+Both **Linux (x86-64, aarch64, Steam Deck)** and **Windows 10/11 (x86-64)** have one-command dependency setup scripts, vendored header libraries (`third_party/`), and automated verification (`make check`):
+
+- **Linux:**
+  ```bash
+  ./tools/setup_linux.sh    # installs clang, lld, SDL3, FFmpeg, Vulkan, shaderc, zstd + tools/venv
+  make gen                  # lifts extracted/exefs (v1.0.2 or v1.0.0) into C
+  make -j$(nproc)           # -> build/bros35 + build/bros35game.so
+  make check                # runs kernel, local NEX/Eagle match, lifecycle, and 34-bot AI tests
+  ```
+  Distributions without packaged SDL3 or shaderc can run `make deps-linux` to build pinned dependencies from source, and `make appimage` builds a portable glibc 2.35+ AppImage. Full details: [docs/linux.md](docs/linux.md).
+
+- **Windows (PowerShell + MSYS2 UCRT64):**
+  ```powershell
+  powershell -ExecutionPolicy Bypass -File tools\setup_windows.ps1
+  ```
+  Then in an **MSYS2 UCRT64** shell:
+  ```bash
+  make gen                  # lifts extracted/exefs into C
+  make -j$(nproc)           # -> build/bros35.exe + build/bros35game.dll
+  make check                # runs the full Windows test suite
+  ```
+  To package a standalone portable `.zip` with LGPL FFmpeg, `primegen`, `zig`, and FSR DLLs, see [docs/BUILD-windows.md](docs/BUILD-windows.md).
 
 ## Credits
 

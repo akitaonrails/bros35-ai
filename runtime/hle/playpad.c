@@ -24,6 +24,7 @@
 
 static GuestFn g_play_input;
 static uint32_t g_options_got = OPTIONS_GOT_102;
+static bool g_options_done;
 static _Atomic uint64_t g_play_frame;                  // the frame a course last read its controls (0: not yet)
 static _Atomic uint32_t g_jump = 1u << BIND_B, g_run = 1u << BIND_Y;  // the game's jump / dash buttons
 
@@ -54,7 +55,6 @@ static void rt_play_input(Cpu *c) {
 
 void playpad_hooks_init(void) {  // (each boot: game.c game_hooks_init)
     static bool hooked;
-    if (hooked) return;
     uint64_t addr = PLAY_INPUT_102;
     g_options_got = OPTIONS_GOT_102;
     g_play_input = (LD32(addr) == PLAY_INPUT_WORD) ? dispatch_lookup(addr) : NULL;
@@ -64,8 +64,12 @@ void playpad_hooks_init(void) {  // (each boot: game.c game_hooks_init)
         g_play_input = (LD32(addr) == PLAY_INPUT_WORD) ? dispatch_lookup(addr) : NULL;
     }
     if (!g_play_input) { LOG("[input] the course's controls aren't in this game code\n"); return; }
-    hle_override(addr, rt_play_input, "course controls");
-    hooked = true;
+    if (!hooked) hle_override(addr, rt_play_input, "course controls"), hooked = true;
+}
+
+RT_ON_RESET(playpad_reset) {
+    g_options_done = false;
+    atomic_store(&g_play_frame, 0);
 }
 
 uint64_t playpad_frame_seen(void) { return atomic_load(&g_play_frame); }
@@ -73,8 +77,7 @@ uint64_t playpad_frame_seen(void) { return atomic_load(&g_play_frame); }
 // Before a course has read them: the game's options themselves - its save data's manager [main 0xe00330], +0x38 its
 // options, whose +0x8 holds the jump (+0x1c) and dash (+0x20) buttons the course's controls copy (0x7000053940)
 static void options_read(void) {
-    static bool done;
-    if (done || atomic_load(&g_play_frame)) return;
+    if (g_options_done || atomic_load(&g_play_frame)) return;
     uint64_t m = LD64(MAIN_BASE + g_options_got), o = 0, p = 0, q = 0;
 #define OK(x) ((x) >= GUEST_LO && (x) < GUEST_HI && !((x) & 7))
     if (OK(m)) o = LD64(m);
@@ -84,7 +87,7 @@ static void options_read(void) {
 #undef OK
     uint32_t j = LD32(q + 0x1c), r = LD32(q + 0x20);
     if (!j || !r) return;  // (not loaded yet)
-    done = true;
+    g_options_done = true;
     atomic_store(&g_jump, game_buttons(j, 1u << BIND_B));
     atomic_store(&g_run, game_buttons(r, 1u << BIND_Y));
     LOG("[input] the game's options: jump %#x, dash %#x\n", j, r);

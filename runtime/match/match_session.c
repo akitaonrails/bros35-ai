@@ -54,6 +54,77 @@ int local_match_pids(uint32_t gid, uint64_t out[35]) {
     return 35;
 }
 
+bool local_match_is_active(uint32_t gid) {
+    LocalMatch *m = match_get(gid);
+    if (!m) return false;
+    pthread_mutex_lock(&m->lk);
+    bool active = m->state != M_OVER && !m->human_left;
+    pthread_mutex_unlock(&m->lk);
+    local_match_unref(m);
+    return active;
+}
+
+void local_match_cancel(uint32_t gid) {
+    LocalMatch *m = match_get(gid);
+    if (!m) return;
+    WsConn *relay = NULL;
+    pthread_mutex_lock(&m->lk);
+    m->human_left = true;
+    m->human_ready = false;
+    m->state = M_OVER;
+    if (m->human_relay) {
+        relay = m->human_relay;
+        ws_conn_ref(relay);
+    }
+    pthread_mutex_unlock(&m->lk);
+    if (relay) {
+        ws_conn_end(relay);
+        ws_conn_unref(relay);
+    }
+    local_match_unref(m);
+}
+
+void local_match_cancel_if_unjoined(uint32_t gid) {
+    LocalMatch *m = match_get(gid);
+    if (!m) return;
+    pthread_mutex_lock(&m->lk);
+    if (m->state == M_GATHER && !m->human_relay) {
+        m->human_left = true;
+        m->state = M_OVER;
+    }
+    pthread_mutex_unlock(&m->lk);
+    local_match_unref(m);
+}
+
+void local_match_cancel_all(void) {
+    pthread_mutex_lock(&g_matches_lk);
+    for (LocalMatch *m = g_matches; m; m = m->next) {
+        WsConn *relay = NULL;
+        pthread_mutex_lock(&m->lk);
+        m->human_left = true;
+        m->human_ready = false;
+        m->state = M_OVER;
+        if (m->human_relay) {
+            relay = m->human_relay;
+            ws_conn_ref(relay);
+        }
+        pthread_mutex_unlock(&m->lk);
+        if (relay) {
+            ws_conn_end(relay);
+            ws_conn_unref(relay);
+        }
+    }
+    pthread_mutex_unlock(&g_matches_lk);
+}
+
+int local_match_count(void) {
+    int n = 0;
+    pthread_mutex_lock(&g_matches_lk);
+    for (LocalMatch *m = g_matches; m; m = m->next) n++;
+    pthread_mutex_unlock(&g_matches_lk);
+    return n;
+}
+
 static void eg_send(WsConn *c, int type, int source, const uint8_t *payload, size_t n) {
     Bw w = {0};
     bw_put(&w, 0, 2);
@@ -326,8 +397,8 @@ void local_match_tick_all(void) {
         LocalMatch *m = *pp;
         pthread_mutex_lock(&m->lk);
         uint64_t age = now - m->created_ms;
-        if (m->state == M_GATHER && !m->human_relay && age > 60000) m->state = M_OVER;
-        bool done = m->state == M_OVER && !m->bots_thread;
+        if (m->state == M_GATHER && !m->human_relay && age > 30000) m->state = M_OVER;
+        bool done = m->state == M_OVER && !m->bots_thread && !m->handshake_busy;
         pthread_mutex_unlock(&m->lk);
         if (done) {
             *pp = m->next;

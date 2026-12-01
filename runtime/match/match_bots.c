@@ -306,40 +306,75 @@ static void queue_incoming_enemy(BotMatchCtx *ctx, int dst_id, uint8_t kind, uin
     }
 }
 
+static bool sleep_abortable_ms(LocalMatch *m, int total_ms, int expected_state) {
+    for (int rem = total_ms; rem > 0;) {
+        int step = rem > 15 ? 15 : rem;
+        sleep_ms(step);
+        rem -= step;
+        pthread_mutex_lock(&m->lk);
+        bool stop = m->state != expected_state || m->decided || m->human_left;
+        pthread_mutex_unlock(&m->lk);
+        if (stop) return false;
+    }
+    return true;
+}
+
 static void *handshake_thread(void *arg) {
     LocalMatch *m = arg;
     pthread_mutex_lock(&m->lk);
-    assign_bots(m);
+    if (m->state == M_HANDSHAKE && !m->human_left) assign_bots(m);
     pthread_mutex_unlock(&m->lk);
 
-    sleep_ms(250);
+    if (!sleep_abortable_ms(m, 100, M_HANDSHAKE)) goto done;
     pthread_mutex_lock(&m->lk);
-    for (int id = 0; id < 35; id++)
-        if (!m->is_human[id]) say_join(m, &m->p[id]);
+    if (m->state == M_HANDSHAKE && !m->human_left) {
+        for (int id = 0; id < 35; id++)
+            if (!m->is_human[id]) say_join(m, &m->p[id]);
+    }
     pthread_mutex_unlock(&m->lk);
 
-    sleep_ms(250);
+    if (!sleep_abortable_ms(m, 100, M_HANDSHAKE)) goto done;
     pthread_mutex_lock(&m->lk);
-    int host = m->p[0].node;
-    if (m->human_id >= 0 && !m->human_left) say_accept(m, host, &m->p[m->human_id]);
-    for (int id = 0; id < 35; id++) say_add(m, host, &m->p[id]);
+    if (m->state == M_HANDSHAKE && !m->human_left) {
+        int host = m->p[0].node;
+        if (m->human_id >= 0) say_accept(m, host, &m->p[m->human_id]);
+        for (int id = 0; id < 35; id++) say_add(m, host, &m->p[id]);
+    }
     pthread_mutex_unlock(&m->lk);
 
-    sleep_ms(1200);
+    if (!sleep_abortable_ms(m, 300, M_HANDSHAKE)) goto done;
     pthread_mutex_lock(&m->lk);
-    say_start(m, host);
-    if (m->state == M_HANDSHAKE) m->state = M_STARTED;
+    if (m->state == M_HANDSHAKE && !m->human_left) {
+        int host = m->p[0].node;
+        say_start(m, host);
+        m->state = M_STARTED;
+        int bots = m->bots_left;
+        uint32_t gid = m->gid;
+        pthread_mutex_unlock(&m->lk);
+        match_log("[match %u] host started match with %d local AI players\n", gid, bots);
+    } else {
+        pthread_mutex_unlock(&m->lk);
+    }
+
+done:
+    pthread_mutex_lock(&m->lk);
+    m->handshake_busy = false;
     pthread_mutex_unlock(&m->lk);
-    match_log("[match %u] host started match with %d local AI players\n", m->gid, m->bots_left);
     local_match_unref(m);
     return NULL;
 }
 
 void bots_handshake(LocalMatch *m) {
+    if (m->handshake_busy) return;
+    m->handshake_busy = true;
     local_match_ref(m);
     pthread_t t;
-    if (pthread_create(&t, NULL, handshake_thread, m) == 0) pthread_detach(t);
-    else local_match_unref(m);
+    if (pthread_create(&t, NULL, handshake_thread, m) == 0) {
+        pthread_detach(t);
+    } else {
+        m->handshake_busy = false;
+        local_match_unref(m);
+    }
 }
 
 static void *bots_sim_thread(void *arg) {
@@ -365,11 +400,16 @@ static void *bots_sim_thread(void *arg) {
     bool any_guest_live = false;
     for (;;) {
         int sleep_dur = g_mcfg.bots_fast ? 60 : any_guest_live ? 75 : 200;
-        sleep_ms(sleep_dur);
+        if (!sleep_abortable_ms(m, sleep_dur, M_PLAYING)) {
+            pthread_mutex_lock(&m->lk);
+            m->bots_thread = false;
+            pthread_mutex_unlock(&m->lk);
+            break;
+        }
 
         pthread_mutex_lock(&m->lk);
         ctx = m->ai_ctx;
-        if (!ctx || m->state != M_PLAYING || m->decided || m->bots_left <= 0) {
+        if (!ctx || m->state != M_PLAYING || m->decided || m->human_left || m->bots_left <= 0) {
             m->bots_thread = false;
             pthread_mutex_unlock(&m->lk);
             break;

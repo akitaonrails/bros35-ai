@@ -132,7 +132,7 @@ static void nex_notify(NexConn *c, uint64_t source, uint32_t type, uint64_t p1, 
 }
 
 // Instant 1-player lobby hand-off: the Switch binary drops the relay hand-off notification if it arrives before its
-// AutoMatchmake reply has been processed, so we wait 1 second and then announce the relay URL + all 35 participants.
+// AutoMatchmake reply has been processed, so wait 250 ms and then announce the relay URL + all 35 participants.
 typedef struct {
     NexConn *c;
     uint32_t gid;
@@ -144,14 +144,16 @@ static _Atomic uint32_t g_next_gid = 1000;
 
 static void *handoff_thread(void *arg) {
     Handoff *h = arg;
-    sleep_ms(1000);
-    char url[100];
-    snprintf(url, sizeof url, "wss://%s:443/%u", LOCAL_RELAY_IP_TEXT, h->gid);
-    const char *kv[] = {"url", url, "token", h->token};
-    nex_notify(h->c, RENDEZVOUS_PID, 200000, h->gid, 0, "", 0, kv, 2);
-    nex_notify(h->c, h->c->pid, 3001, h->gid, h->c->pid, "", 1, NULL, 0);
-    for (int b = 0; b < 34; b++)
-        nex_notify(h->c, h->bot_pids[b], 3001, h->gid, h->bot_pids[b], "", 1, NULL, 0);
+    sleep_ms(250);
+    if (local_match_is_active(h->gid)) {
+        char url[100];
+        snprintf(url, sizeof url, "wss://%s:443/%u", LOCAL_RELAY_IP_TEXT, h->gid);
+        const char *kv[] = {"url", url, "token", h->token};
+        nex_notify(h->c, RENDEZVOUS_PID, 200000, h->gid, 0, "", 0, kv, 2);
+        nex_notify(h->c, h->c->pid, 3001, h->gid, h->c->pid, "", 1, NULL, 0);
+        for (int b = 0; b < 34; b++)
+            nex_notify(h->c, h->bot_pids[b], 3001, h->gid, h->bot_pids[b], "", 1, NULL, 0);
+    }
     nex_unref(h->c);
     free(h);
     return NULL;
@@ -407,6 +409,8 @@ static void handle_rmc(NexConn *c, const uint8_t *d, size_t n) {
     case 27 << 16 | 2: break;
     case 109 << 16 | 1: rmc_reply(c, 109, m.call_id, 1, &empty); break;
     case 50 << 16 | 1: {
+        uint32_t cancel_gid = arg_gid ? arg_gid : c->gid;
+        if (cancel_gid) local_match_cancel(cancel_gid);
         Wr w = {0};
         w_u8(&w, 1);
         rmc_reply(c, 50, m.call_id, 1, &w);
@@ -495,6 +499,7 @@ void *nex_conn_thread(void *arg) {
         }
     }
     free(frag);
+    if (c->gid) local_match_cancel_if_unjoined(c->gid);
     ws_conn_end(c->c);
     nex_unref(c);
     return NULL;

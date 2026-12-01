@@ -211,12 +211,18 @@ typedef struct LocalMatch {
     uint64_t next_attack[35], next_retarget[35], hit_ms[35], due_ko[35];
     int hits[35], hit_by[35], due_killer[35];
     int sent, sent_players;
+    bool handshake_busy;
     bool bots_thread;
     void *ai_ctx;  // runtime/ai/ per-match context
 } LocalMatch;
 
 int local_match_create(uint32_t gid, uint64_t human_pid, const char *token, uint64_t bot_pids[34]);
 int local_match_pids(uint32_t gid, uint64_t out[35]);
+bool local_match_is_active(uint32_t gid);
+void local_match_cancel(uint32_t gid);
+void local_match_cancel_if_unjoined(uint32_t gid);
+void local_match_cancel_all(void);
+int local_match_count(void);
 void local_match_tick_all(void);
 
 void local_match_ref(LocalMatch *m);

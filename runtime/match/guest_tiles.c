@@ -12,8 +12,11 @@
 #include <time.h>
 
 #include "../ai/ai_sim.h"
+#include "../hle.h"
 #include "../rt.h"
 #include "match_host.h"
+
+extern void local_match_cancel_all(void);
 
 static uint64_t tile_now_ms(void) {
     struct timespec ts;
@@ -37,6 +40,8 @@ static const TileAddrs k_addrs_100 = {0x4c590, 0x4c7b0, 0x494980, 0xd8cde8};
 static const TileAddrs *g_ta = &k_addrs_102;
 
 static GuestFn g_remote_waiting;
+static GuestFn g_lobby_update;
+static uint64_t g_net_mgr_got;
 static _Atomic uint64_t g_match_mgr;
 static _Atomic uint64_t g_input_ms[35];
 static _Atomic uint64_t g_reported, g_report;
@@ -446,9 +451,25 @@ void rt_spectate_frame(Cpu *c) {
     if (to >= 0) call_game(c, MAIN_BASE + WATCH_SET, mgr, (uint64_t)to);
 }
 
+// CLobbyScene::Update (vtable virtual call -> rt_dispatch): once all 35 local participants have joined the NEX lobby,
+// CNetNexSession::CheckReadyToCloseLobby starts stopwatch [session + 0x318] and waits [session + 0xb0c] = 10,000 ms
+// before calling CloseParticipation -> StartRound. Fast-forwarding the stopwatch's accumulated offset (+0x20) to
+// 9,600 ms leaves a clean 400 ms settle for UI/DeliverMessage while eliminating the 9.6s online lobby wait.
+static void rt_lobby_update(Cpu *c) {
+    g_lobby_update(c);
+    if (!g_net_mgr_got) return;
+    uint64_t p = LD64(g_net_mgr_got);
+    uint64_t mgr = (p >= GUEST_LO && p < GUEST_HI) ? LD64(p) : 0;
+    uint64_t sess = (mgr >= GUEST_LO && mgr < GUEST_HI) ? LD64(mgr + 0x400080ull) : 0;
+    if (sess < GUEST_LO || sess >= GUEST_HI) return;
+    if (LD64(sess + 0xb00ull) >= 35ull && LD32(sess + 0xb0cull) == 10000u &&
+        LD32(sess + 0x318ull + 0x28ull) == 0u && LD64(sess + 0x318ull + 0x20ull) == 0ull) {
+        ST64(sess + 0x318ull + 0x20ull, 9600ull);
+    }
+}
+
 void bots_hooks_init(void) {
-    static bool hooked;
-    if (hooked) return;
+    static bool waiting_hooked, lobby_hooked;
     static const TileAddrs *const cands[2] = {&k_addrs_102, &k_addrs_100};
     for (int i = 0; i < 2; i++) {
         uint64_t a = MAIN_BASE + cands[i]->waiting;
@@ -456,11 +477,36 @@ void bots_hooks_init(void) {
         if (fn) {
             g_ta = cands[i];
             g_remote_waiting = fn;
-            hle_override(a, rt_remote_waiting, "remote player: waiting");
-            hooked = true;
-            return;
+            if (!waiting_hooked) hle_override(a, rt_remote_waiting, "remote player: waiting"), waiting_hooked = true;
+            break;
         }
     }
+    for (uint64_t a = MAIN_BASE + 0x4800ull; a < MAIN_BASE + 0x4c00ull; a += 4) {
+        if (LD32(a) == 0xf81c0ff7u && (LD32(a + 0x14) & 0x9f00001fu) == 0x90000015u &&
+            (LD32(a + 0x18) & 0xffc003ffu) == 0xf94002b5u && LD32(a + 0x1c) == 0xf94002b4u) {
+            GuestFn fn = dispatch_lookup(a);
+            if (fn) {
+                uint32_t adrp = LD32(a + 0x14), ldr = LD32(a + 0x18);
+                int64_t immhi = (int64_t)((int32_t)(adrp << 8) >> 13);
+                int64_t immlo = (adrp >> 29) & 3;
+                uint64_t page = ((a + 0x14) & ~0xFFFull) + (uint64_t)((immhi << 14) | (immlo << 12));
+                g_net_mgr_got = page + ((uint64_t)((ldr >> 10) & 0xFFFu) * 8ull);
+                g_lobby_update = fn;
+                if (!lobby_hooked) hle_override(a, rt_lobby_update, "lobby scene: fast settle"), lobby_hooked = true;
+                break;
+            }
+        }
+    }
+}
+
+RT_ON_RESET(bots_tiles_reset) {
+    atomic_store(&g_match_mgr, 0);
+    atomic_store(&g_battle_ms, 0);
+    atomic_store(&g_battle_left, -1);
+    atomic_store(&g_battle_kos, -1);
+    atomic_store(&g_battle_state, 0);
+    bots_relay_connecting();
+    local_match_cancel_all();
 }
 
 void bots_relay_connecting(void) {

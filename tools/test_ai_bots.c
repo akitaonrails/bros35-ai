@@ -4,11 +4,19 @@
 #include "ai/ai_sim.h"
 #include "ai/ai_types.h"
 
-#include <assert.h>
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
+
+#define CHECK(cond)                                                                   \
+    do {                                                                              \
+        if (!(cond)) {                                                                \
+            fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond);           \
+            exit(1);                                                                  \
+        }                                                                             \
+    } while (0)
 
 static double now_ms(void) {
     struct timespec ts;
@@ -52,7 +60,7 @@ static void test_course_archetypes_and_oracle(void) {
         if (sim.courses_cleared >= 1) cleared++;
     }
 
-    assert(cleared >= 7);
+    CHECK(cleared >= 7);
     printf("PASS  course archetypes & Expert Oracle (%d/%zu courses cleared cleanly)\n",
            cleared, sizeof k_test_courses);
 }
@@ -134,13 +142,13 @@ static void test_dynamic_swarm_reactivity(void) {
         double ai_avg = ai_frames_sum / trials;
         double rigid_avg = rigid_frames_sum / trials;
         if (mult <= 3) {
-            assert(ai_avg > rigid_avg * 4.0);
-            assert(ai_avg >= 1450.0);
+            CHECK(ai_avg > rigid_avg * 4.0);
+            CHECK(ai_avg >= 1450.0);
         } else {
-            assert(ai_avg > rigid_avg * 2.1);
-            assert(ai_avg >= 700.0);
+            CHECK(ai_avg > rigid_avg * 2.1);
+            CHECK(ai_avg >= 700.0);
         }
-        if (mult > 0) assert(ai_injected_kills >= mult * 10);
+        if (mult > 0) CHECK(ai_injected_kills >= mult * 10);
 
         printf("PASS  swarm reactivity %dx: reactive AI %.0f frames (%d injected KOs) vs rigid %.0f frames\n",
                mult, ai_avg, ai_injected_kills, rigid_avg);
@@ -152,9 +160,9 @@ static void test_persona_skill_hierarchy_and_names(void) {
     char names[34][34];
     for (int s = 0; s < 34; s++) {
         ai_persona_name(s, (uint8_t)(s & 3), 0x20261130ull, names[s]);
-        assert(strlen(names[s]) >= 3 && strlen(names[s]) <= 10);
+        CHECK(strlen(names[s]) >= 3 && strlen(names[s]) <= 10);
         for (int prev = 0; prev < s; prev++) {
-            assert(strcmp(names[s], names[prev]) != 0);
+            CHECK(strcmp(names[s], names[prev]) != 0);
         }
     }
 
@@ -213,9 +221,9 @@ static void test_persona_skill_hierarchy_and_names(void) {
         tier_score[tier] /= trials;
     }
 
-    assert(tier_score[AI_TIER_STRONG] > tier_score[AI_TIER_REGULAR]);
-    assert(tier_score[AI_TIER_REGULAR] > tier_score[AI_TIER_CASUAL]);
-    assert(tier_score[AI_TIER_CASUAL] > tier_score[AI_TIER_ROOKIE]);
+    CHECK(tier_score[AI_TIER_STRONG] > tier_score[AI_TIER_REGULAR]);
+    CHECK(tier_score[AI_TIER_REGULAR] > tier_score[AI_TIER_CASUAL]);
+    CHECK(tier_score[AI_TIER_CASUAL] > tier_score[AI_TIER_ROOKIE]);
     printf("PASS  amateur persona hierarchy: Rookie %.0f < Casual %.0f < Regular %.0f < Strong %.0f\n",
            tier_score[0], tier_score[1], tier_score[2], tier_score[3]);
 }
@@ -223,7 +231,7 @@ static void test_persona_skill_hierarchy_and_names(void) {
 // 4. Full 34-bot parallel battle royale convergence + per-frame latency benchmark (< 0.5 ms/frame).
 static void test_parallel_34_bot_battle_and_latency(void) {
     AiMatchPool *pool = ai_pool_acquire();
-    assert(pool != NULL);
+    CHECK(pool != NULL);
 
     AiBotSlot slots[AI_MAX_BOTS];
     memset(slots, 0, sizeof slots);
@@ -302,9 +310,9 @@ static void test_parallel_34_bot_battle_and_latency(void) {
         }
     }
 
-    assert(alive <= 1);
-    assert(total_attacks >= 100);
-    assert(ms_per_frame < 0.50);
+    CHECK(alive <= 1);
+    CHECK(total_attacks >= 100);
+    CHECK(ms_per_frame < 0.50);
 
     printf("PASS  34-bot parallel battle royale converged (%d attacks, %d roulettes, %d KOs) at %.4f ms/frame (< 0.50 ms budget)\n",
            total_attacks, total_roulettes, total_kos, ms_per_frame);
@@ -313,7 +321,7 @@ static void test_parallel_34_bot_battle_and_latency(void) {
 // 5. Verify trained Jev-style micro-MLP weights generalize to held-out Worlds 7-8 (courses 24..31) under 3x swarms.
 static void test_trained_mlp_heldout_generalization(void) {
     const AiMlpWeights *w = ai_mlp_default_weights();
-    assert(w != NULL && w->trained);
+    CHECK(w != NULL && w->trained);
 
     const int episodes = 24;
     double pure_mlp_px = 0.0, hybrid_px = 0.0, random_px = 0.0, rigid_px = 0.0;
@@ -335,7 +343,7 @@ static void test_trained_mlp_heldout_generalization(void) {
                 float vec[AI_OBS_DIM], logits[AI_MLP_OUT];
                 ai_sim_observe(&s_mlp, AI_MAX_OBS_THREATS, 20, 3, AI_TARGET_ATTACKERS, &obs, vec);
                 ai_mlp_forward(w, vec, logits);
-                for (int k = 0; k < AI_MLP_OUT; k++) assert(isfinite(logits[k]));
+                for (int k = 0; k < AI_MLP_OUT; k++) CHECK(isfinite(logits[k]));
                 uint8_t best = 0;
                 for (uint8_t a = 1; a < AI_NUM_ACTIONS; a++) {
                     if (logits[a] > logits[best]) best = a;
@@ -404,11 +412,11 @@ static void test_trained_mlp_heldout_generalization(void) {
     random_px /= episodes;
     rigid_px /= episodes;
 
-    assert(pure_mlp_px > random_px * 1.40);
-    assert(pure_mlp_px > rigid_px * 1.35);
-    assert(hybrid_px > pure_mlp_px * 2.00);
-    assert(hybrid_px > rigid_px * 3.50);
-    assert(pure_kills >= 40);
+    CHECK(pure_mlp_px > random_px * 1.40);
+    CHECK(pure_mlp_px > rigid_px * 1.35);
+    CHECK(hybrid_px > pure_mlp_px * 2.00);
+    CHECK(hybrid_px > rigid_px * 3.50);
+    CHECK(pure_kills >= 40);
 
     printf("PASS  held-out W7-W8 (3x swarm): Random %.0f px < Rigid %.0f px < Pure MLP %.0f px (%d KOs) < Hybrid %.0f px\n",
            random_px, rigid_px, pure_mlp_px, pure_kills, hybrid_px);
