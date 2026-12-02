@@ -68,6 +68,26 @@ static inline float col_surface_y(const AiSim *sim, int col) {
     return gy - sim->obstacle_h[col];
 }
 
+static inline float col_bot_y(const AiSim *sim, int col) {
+    if (col < 0) col = 0;
+    if (col >= AI_SIM_MAP_COLS) col = AI_SIM_MAP_COLS - 1;
+    if (sim->ground_y[col] > 240.0f) return PIT_GROUND_Y;
+    return sim->bot_y[col] > 16.0f ? sim->bot_y[col] : 240.0f;
+}
+
+static inline float col_support_y(const AiSim *sim, int col, float ref_y) {
+    if (col < 0) col = 0;
+    if (col >= AI_SIM_MAP_COLS) col = AI_SIM_MAP_COLS - 1;
+    if (sim->guest_synced && !sim->underwater && sim->ceil_y[col] > 48.0f) {
+        float cthk = sim->ceil_thick[col] > 0.0f ? sim->ceil_thick[col] : 16.0f;
+        float ctop = sim->ceil_y[col] - cthk;
+        if (ctop >= 48.0f && ref_y <= ctop + 5.0f) return ctop;
+    }
+    float surf = col_surface_y(sim, col);
+    if (surf > 240.0f || ref_y > col_bot_y(sim, col) + 4.0f) return PIT_GROUND_Y;
+    return surf;
+}
+
 static void build_course_terrain(AiSim *sim, uint8_t course_id) {
     uint64_t r = 0x517CC1B727220A95ull ^ ((uint64_t)(course_id & 31) * 0x9E3779B97F4A7C15ull);
     int world = (course_id & 31) / 4;  // 0..7
@@ -77,6 +97,9 @@ static void build_course_terrain(AiSim *sim, uint8_t course_id) {
     for (int c = 0; c < AI_SIM_MAP_COLS; c++) {
         sim->ground_y[c] = BASE_GROUND_Y;
         sim->obstacle_h[c] = 0.0f;
+        sim->bot_y[c] = 240.0f;
+        sim->ceil_y[c] = 0.0f;
+        sim->ceil_thick[c] = 0.0f;
         sim->has_piranha[c] = false;
     }
 
@@ -349,11 +372,30 @@ void ai_sim_sync_guest(AiSim *sim, const AiGuestSyncState *gs) {
         sim->guest_grid_id = gs->grid_id;
         memcpy(sim->ground_y, gs->ground_y, sizeof sim->ground_y);
         memcpy(sim->obstacle_h, gs->obstacle_h, sizeof sim->obstacle_h);
+        memcpy(sim->bot_y, gs->bot_y, sizeof sim->bot_y);
         memcpy(sim->ceil_y, gs->ceil_y, sizeof sim->ceil_y);
+        memcpy(sim->ceil_thick, gs->ceil_thick, sizeof sim->ceil_thick);
         memset(sim->has_piranha, 0, sizeof sim->has_piranha);
         sim->goal_x = gs->goal_x > 160.0f ? gs->goal_x : GOAL_X;
     }
 
+    // Refresh local 36-column dynamic terrain window every frame (multi-tier platforms & live moving lifts!)
+    {
+        int mc = (int)(gs->x / AI_SIM_TILE);
+        int c0 = mc - 6, c1 = mc + 29;
+        if (c0 < 0) c0 = 0;
+        if (c1 >= AI_SIM_MAP_COLS) c1 = AI_SIM_MAP_COLS - 1;
+        if (c1 >= c0) {
+            size_t nb = (size_t)(c1 - c0 + 1) * sizeof(float);
+            memcpy(&sim->ground_y[c0], &gs->ground_y[c0], nb);
+            memcpy(&sim->obstacle_h[c0], &gs->obstacle_h[c0], nb);
+            memcpy(&sim->bot_y[c0], &gs->bot_y[c0], nb);
+            memcpy(&sim->ceil_y[c0], &gs->ceil_y[c0], nb);
+            memcpy(&sim->ceil_thick[c0], &gs->ceil_thick[c0], nb);
+        }
+    }
+    if (gs->goal_x > 160.0f) sim->goal_x = gs->goal_x;
+    sim->underwater = gs->underwater;
     sim->guest_synced = true;
     if (sim->timer_s > 0.0f) sim->dead = false;
     sim->x = gs->x;
@@ -363,8 +405,11 @@ void ai_sim_sync_guest(AiSim *sim, const AiGuestSyncState *gs) {
     sim->on_ground = gs->on_ground;
     if (gs->on_ground) {
         sim->jump_hold = 0;
-    } else if (gs->vy < -0.5f && sim->prev_jump_btn && sim->jump_hold == 0) {
-        sim->jump_hold = 10;  // keep upward hold budget alive across mid-air guest syncs
+    } else if (gs->vy < -0.20f) {
+        // Switch CMario sustains light upward gravity for the entire ascent while JUMP is held
+        int rem_hold = (int)((-gs->vy) / 0.19f) + 2;
+        if (rem_hold > 18) rem_hold = 18;
+        if (sim->jump_hold < rem_hold) sim->jump_hold = rem_hold;
     }
     if (gs->powerup >= AI_POWER_SMALL && gs->powerup <= AI_POWER_STAR) {
         sim->powerup = gs->powerup;
@@ -644,13 +689,23 @@ void ai_sim_step(AiSim *sim, uint8_t buttons, AiSimStepEvents *ev) {
     }
     sim->prev_run_btn = run;
 
-    // Apply horizontal velocity + step/pipe wall blocking
+    // Apply horizontal velocity + step/pipe wall blocking (open air underneath floating spans does not block)
+    float head_h = sim->powerup > AI_POWER_SMALL ? 28.0f : 16.0f;
     float prev_y = sim->y;
     float next_x = sim->x + sim->vx;
     if (next_x < 16.0f) next_x = 16.0f, sim->vx = 0.0f;
     int check_col = (int)((next_x + (sim->vx >= 0.0f ? 6.0f : -6.0f)) / AI_SIM_TILE);
     float wall_surf = col_surface_y(sim, check_col);
-    if (wall_surf < 240.0f && sim->y > wall_surf + 4.0f) {
+    float wall_bot = col_bot_y(sim, check_col);
+    float wall_cbot = (check_col >= 0 && check_col < AI_SIM_MAP_COLS) ? sim->ceil_y[check_col] : 0.0f;
+    float wall_cthk = (check_col >= 0 && check_col < AI_SIM_MAP_COLS && sim->ceil_thick[check_col] > 0.0f)
+                    ? sim->ceil_thick[check_col]
+                    : 16.0f;
+    bool hit_low = (wall_surf < 240.0f && wall_bot > wall_surf + 3.0f && sim->y > wall_surf + 4.0f &&
+                    (sim->y - head_h) < wall_bot - 2.0f);
+    bool hit_high = (wall_cbot > 16.0f && sim->y > (wall_cbot - wall_cthk) + 4.0f &&
+                     (sim->y - head_h) < wall_cbot - 2.0f);
+    if (hit_low || hit_high) {
         if (sim->vx > 0.0f) next_x = (float)(check_col * AI_SIM_TILE) - 6.01f;
         else if (sim->vx < 0.0f) next_x = (float)((check_col + 1) * AI_SIM_TILE) + 6.01f;
         sim->vx = 0.0f;
@@ -668,9 +723,24 @@ void ai_sim_step(AiSim *sim, uint8_t buttons, AiSimStepEvents *ev) {
         }
         if (sim->vy > 4.6f) sim->vy = 4.6f;
         sim->y += sim->vy;
+        if (sim->vy < 0.0f) {
+            int c0 = (int)((sim->x - 4.0f) / AI_SIM_TILE), c1 = (int)((sim->x + 4.0f) / AI_SIM_TILE);
+            if (c0 < 0) c0 = 0;
+            if (c1 >= AI_SIM_MAP_COLS) c1 = AI_SIM_MAP_COLS - 1;
+            float cy = fmaxf(sim->ceil_y[c0], sim->ceil_y[c1]);
+            float s0 = col_surface_y(sim, c0), s1 = col_surface_y(sim, c1);
+            float b0 = col_bot_y(sim, c0), b1 = col_bot_y(sim, c1);
+            if (b0 > s0 + 3.0f && b0 < 216.0f && b0 > cy) cy = b0;
+            if (b1 > s1 + 3.0f && b1 < 216.0f && b1 > cy) cy = b1;
+            if (cy > 16.0f && (sim->y - head_h) < cy && (prev_y - head_h) >= cy - 8.0f) {
+                sim->y = cy + head_h;
+                sim->vy = 1.2f;
+                sim->jump_hold = 0;
+            }
+        }
     } else {
-        float under = fminf(col_surface_y(sim, (int)((sim->x - 4.0f) / AI_SIM_TILE)),
-                            col_surface_y(sim, (int)((sim->x + 4.0f) / AI_SIM_TILE)));
+        float under = fminf(col_support_y(sim, (int)((sim->x - 4.0f) / AI_SIM_TILE), sim->y),
+                            col_support_y(sim, (int)((sim->x + 4.0f) / AI_SIM_TILE), sim->y));
         if (under > sim->y + 1.5f) {
             sim->on_ground = false;
             sim->vy = 0.2f;
@@ -678,8 +748,8 @@ void ai_sim_step(AiSim *sim, uint8_t buttons, AiSimStepEvents *ev) {
     }
 
     if (!sim->on_ground && sim->vy >= 0.0f) {
-        float under = fminf(col_surface_y(sim, (int)((sim->x - 4.0f) / AI_SIM_TILE)),
-                            col_surface_y(sim, (int)((sim->x + 4.0f) / AI_SIM_TILE)));
+        float under = fminf(col_support_y(sim, (int)((sim->x - 4.0f) / AI_SIM_TILE), prev_y),
+                            col_support_y(sim, (int)((sim->x + 4.0f) / AI_SIM_TILE), prev_y));
         if (under < 240.0f && prev_y <= under + 5.0f && sim->y >= under) {
             sim->y = under;
             sim->vy = 0.0f;
@@ -896,7 +966,15 @@ void ai_sim_step(AiSim *sim, uint8_t buttons, AiSimStepEvents *ev) {
         bool stomp = ai_enemy_stompable(e->kind, e->shell_sliding) &&
                      (sim->vy > 0.0f || (sim->y - prev_y) > 0.0f || sim->y <= e->y + 2.0f);
         if (stomp) {
-            sim->vy = -3.8f;
+            // Matching Switch SMB35 CMario::StompEnemy (0x7000042410): holding/pressing Jump on stomp triggers a full
+            // high bounce (vy0 = -5.0 px/f + sustained hold gravity), whereas no Jump gives a low hop (~-3.2 px/f).
+            if (jump_btn) {
+                sim->vy = -5.10f;
+                sim->jump_hold = 12;
+            } else {
+                sim->vy = -3.70f;
+                sim->jump_hold = 0;
+            }
             sim->on_ground = false;
             sim->stomp_combo++;
             if (e->kind == AI_ENEMY_PARATROOPA_G || e->kind == AI_ENEMY_PARATROOPA_FLY ||
@@ -941,12 +1019,14 @@ void ai_sim_observe(const AiSim *sim, int max_enemies, int players_left, int att
     AiObs *obs = out_obs ? out_obs : &local_obs;
     memset(obs, 0, sizeof *obs);
 
+    obs->guest_synced = sim->guest_synced;
+    obs->underwater = sim->underwater;
     obs->x = sim->x;
     obs->y = sim->y;
     obs->vx = sim->vx;
     obs->vy = sim->vy;
     int mcol = (int)(sim->x / AI_SIM_TILE);
-    obs->ground_y = col_surface_y(sim, mcol);
+    obs->ground_y = col_support_y(sim, mcol, sim->y);
     obs->on_ground = sim->on_ground;
     obs->jump_hold_left = sim->jump_hold;
     obs->powerup = sim->star_frames > 0 ? AI_POWER_STAR : sim->powerup;
@@ -962,31 +1042,59 @@ void ai_sim_observe(const AiSim *sim, int max_enemies, int players_left, int att
     obs->target_mode = target_mode;
 
     obs->next_pit_dx = 999.0f;
+    obs->pit_far_wall_h = 0.0f;
     obs->next_wall_dx = 999.0f;
+    obs->goal_dx = (sim->goal_x > 160.0f ? sim->goal_x : GOAL_X) - sim->x;
 
-    for (int s = 0; s < AI_TERRAIN_SLICES; s++) {
+    float head_h = sim->powerup > AI_POWER_SMALL ? 28.0f : 16.0f;
+    for (int s = 0; s < AI_PLAN_SLICES; s++) {
         int c = mcol + s - 1;
         if (c < 0) c = 0;
         if (c >= AI_SIM_MAP_COLS) c = AI_SIM_MAP_COLS - 1;
         float gy = sim->ground_y[c];
         float oh = sim->obstacle_h[c];
-        bool pit = gy > 240.0f;
-        obs->slice_ground_y[s] = gy;
-        obs->slice_step_h[s] = oh;
-        obs->slice_ceil_y[s] = sim->ceil_y[c];
-        obs->slice_pit[s] = pit;
+        float surf = (gy > 240.0f) ? PIT_GROUND_Y : (gy - oh);
+        float bot = col_bot_y(sim, c);
+        bool pit_at_feet = (gy > 240.0f) || (bot < sim->y - 4.0f);
+
+        obs->plan_surf_y[s] = surf;
+        obs->plan_bot_y[s] = bot;
+        obs->plan_ceil_y[s] = sim->ceil_y[c];
+        obs->plan_ceil_thick[s] = sim->ceil_thick[c];
+
+        if (s < AI_TERRAIN_SLICES) {
+            obs->slice_ground_y[s] = pit_at_feet ? PIT_GROUND_Y : gy;
+            obs->slice_step_h[s] = pit_at_feet ? 0.0f : oh;
+            obs->slice_ceil_y[s] = sim->ceil_y[c];
+            obs->slice_pit[s] = pit_at_feet;
+        }
 
         float col_left_dx = (float)(c * AI_SIM_TILE) - sim->x;
-        if (s >= 1 && pit && obs->next_pit_dx > 900.0f) {
+        if (s >= 1 && pit_at_feet && obs->next_pit_dx > 900.0f) {
             obs->next_pit_dx = col_left_dx > 0.0f ? col_left_dx : 0.0f;
             int pw = 0;
-            while (c + pw < AI_SIM_MAP_COLS && sim->ground_y[c + pw] > 240.0f) pw++;
+            while (c + pw < AI_SIM_MAP_COLS &&
+                   (sim->ground_y[c + pw] > 240.0f || col_bot_y(sim, c + pw) < sim->y - 4.0f)) {
+                pw++;
+            }
             obs->next_pit_width = (float)(pw * AI_SIM_TILE);
+
+            // Inspect the landing columns immediately across the gap for blocking pipes or elevated ledges!
+            for (int k = 0; k < 2 && c + pw + k < AI_SIM_MAP_COLS; k++) {
+                int fc = c + pw + k;
+                float fsurf = col_surface_y(sim, fc);
+                if (fsurf < 240.0f && (obs->y - fsurf) > obs->pit_far_wall_h) {
+                    obs->pit_far_wall_h = obs->y - fsurf;
+                }
+            }
         }
-        float surf = pit ? PIT_GROUND_Y : (gy - oh);
-        if (s >= 1 && !pit && (obs->y - surf) > 6.0f && obs->next_wall_dx > 900.0f) {
+        float c_bot = sim->ceil_y[c];
+        float c_thk = sim->ceil_thick[c] > 0.0f ? sim->ceil_thick[c] : 16.0f;
+        bool low_wall = (!pit_at_feet && bot > surf + 3.0f && (obs->y - surf) > 6.0f && (obs->y - head_h) < bot - 2.0f);
+        bool high_wall = (c_bot > 16.0f && obs->y > (c_bot - c_thk) + 4.0f && (obs->y - head_h) < c_bot - 2.0f);
+        if (s >= 1 && (low_wall || high_wall) && obs->next_wall_dx > 900.0f) {
             obs->next_wall_dx = col_left_dx > 0.0f ? col_left_dx : 0.0f;
-            obs->next_wall_h = obs->y - surf;
+            obs->next_wall_h = low_wall ? (obs->y - surf) : (c_bot - (obs->y - head_h));
         }
     }
 
@@ -1009,12 +1117,13 @@ void ai_sim_observe(const AiSim *sim, int max_enemies, int players_left, int att
         t.vx = e->vx;
         t.vy = e->vy;
         ai_enemy_half_extents(e->kind, &t.half_w, &t.half_h);
-        t.lethal_top = ai_enemy_lethal_top(e->kind);
-        t.stompable = ai_enemy_stompable(e->kind, e->shell_sliding);
+        t.lethal_top = sim->underwater || ai_enemy_lethal_top(e->kind);
+        t.stompable = !sim->underwater && ai_enemy_stompable(e->kind, e->shell_sliding);
         t.is_shell = e->shell_idle || e->shell_sliding;
         t.is_injected = e->from_player < 35;
 
-        float closing = fabsf(dx + (e->vx - sim->vx) * 8.0f) + (dx < -8.0f ? 60.0f : 0.0f);
+        float behind_pen = (dx < -8.0f) ? ((sim->guest_synced && e->vx <= sim->vx) ? 150.0f : 60.0f) : 0.0f;
+        float closing = fabsf(dx + (e->vx - sim->vx) * 8.0f) + behind_pen;
         int pos = nc++;
         while (pos > 0 && closing < urg[pos - 1]) {
             cand[pos] = cand[pos - 1];
@@ -1025,7 +1134,12 @@ void ai_sim_observe(const AiSim *sim, int max_enemies, int players_left, int att
         urg[pos] = closing;
     }
 
-    int cap = max_enemies < 0 ? 0 : (max_enemies > AI_MAX_OBS_THREATS ? AI_MAX_OBS_THREATS : max_enemies);
+    bool has_proj = false;
+    for (int i = 0; i < nc; i++) {
+        if (cand[i].kind == AI_ENEMY_HAMMER_PROJ) { has_proj = true; break; }
+    }
+    int eff_max = (sim->guest_synced && has_proj) ? AI_MAX_OBS_THREATS : max_enemies;
+    int cap = eff_max < 0 ? 0 : (eff_max > AI_MAX_OBS_THREATS ? AI_MAX_OBS_THREATS : eff_max);
     obs->num_threats = nc < cap ? nc : cap;
     for (int i = 0; i < obs->num_threats; i++) obs->threats[i] = cand[i];
 

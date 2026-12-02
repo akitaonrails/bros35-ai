@@ -19,6 +19,7 @@ typedef struct {
     uint8_t action_age;
     uint8_t jump_cooldown;   // Enforces >= 4 frames of JUMP=0 between jumps so buffered CRemotePlayer always sees 0->1
     uint8_t jump_hold_sent;  // Consecutive frames AI_BTN_JUMP has been emitted on the current jump
+    bool was_on_ground;      // Persists across guest-synced ticks so touchdown triggers immediate re-plan & 0->1 edge
     uint16_t stuck_frames;   // Consecutive frames without rightward progress past max X (triggers backstep + high jump)
     float last_progress_x;
     uint8_t target_mode;

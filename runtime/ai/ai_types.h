@@ -89,6 +89,7 @@ enum {
 
 #define AI_MAX_OBS_THREATS 8
 #define AI_TERRAIN_SLICES  12
+#define AI_PLAN_SLICES     16  // Extended 224 px terrain window (-1..+14 cols) for gap + far-side pipe rollouts
 #define AI_OBS_DIM         96  // 16 self/match + 32 terrain + 48 dynamic threats (8 x 6)
 
 typedef struct {
@@ -117,15 +118,23 @@ typedef struct {
     float timer_s;       // Remaining SMB35 countdown clock (0..400s)
     bool hurry_up;
 
-    // Terrain slices from dx = -16 to +160 px (16 px per column)
+    // Terrain slices from dx = -16 to +160 px (16 px per column) + extended 16-slice planner band
+    bool guest_synced;
+    bool underwater;
     float slice_ground_y[AI_TERRAIN_SLICES];  // > 240 means pit
     float slice_step_h[AI_TERRAIN_SLICES];    // Obstacle/pipe height above ground (pixels)
     float slice_ceil_y[AI_TERRAIN_SLICES];    // Overhead block/ceiling bottom Y (0 = open sky)
     bool slice_pit[AI_TERRAIN_SLICES];
-    float next_pit_dx;                        // Distance to next pit start (999 if none within 176 px)
+    float plan_surf_y[AI_PLAN_SLICES];        // Top walkable surface Y (> 240 = open pit)
+    float plan_bot_y[AI_PLAN_SLICES];         // Bottom solid Y of platform (240 = solid ground, < 200 = pit below)
+    float plan_ceil_y[AI_PLAN_SLICES];        // Overhead block/ceiling bottom Y (0 = open sky)
+    float plan_ceil_thick[AI_PLAN_SLICES];    // Vertical thickness of ceiling span (0 -> default 16 px block)
+    float next_pit_dx;                        // Distance to next pit start (999 if none within 224 px)
     float next_pit_width;
+    float pit_far_wall_h;                     // Pipe/step height blocking the far landing edge of next pit (px)
     float next_wall_dx;                       // Distance to next pipe/step wall (999 if none)
     float next_wall_h;
+    float goal_dx;                            // Remaining horizontal distance to course flagpole/axe/pipe
 
     // Dynamic threats sorted by encounter urgency
     int num_threats;

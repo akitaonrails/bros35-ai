@@ -422,12 +422,197 @@ static void test_trained_mlp_heldout_generalization(void) {
            random_px, rigid_px, pure_mlp_px, pure_kills, hybrid_px);
 }
 
+// 6. Verify SMB35 enemy stomp-jump high bounce (holding Jump on stomp bounces >2x higher & clears wide pits).
+static void test_stomp_jump_high_bounce(void) {
+    uint8_t clist[35] = {0};
+    AiSim s_low, s_high;
+    ai_sim_init(&s_low, clist, AI_POWER_SMALL, 0x4242ull);
+    ai_sim_init(&s_high, clist, AI_POWER_SMALL, 0x4242ull);
+
+    // Flat runway with a Goomba directly under descending Mario followed by a wide 5-tile pit (cols 14..18)
+    for (int c = 0; c < AI_SIM_MAP_COLS; c++) {
+        float gy = (c >= 14 && c <= 18) ? 320.0f : 192.0f;
+        s_low.ground_y[c] = gy, s_low.obstacle_h[c] = 0.0f;
+        s_high.ground_y[c] = gy, s_high.obstacle_h[c] = 0.0f;
+    }
+    s_low.spawned_col = 200, s_high.spawned_col = 200;
+
+    // Place Mario descending at x=206, y=172 (vy=+3.0) right onto a Goomba at x=212, y=184 just before the pit at x=224
+    s_low.x = 206.0f, s_low.y = 172.0f, s_low.vx = 2.4f, s_low.vy = 3.0f, s_low.on_ground = false;
+    memset(&s_low.enemies[0], 0, sizeof s_low.enemies[0]);
+    s_low.enemies[0].active = true;
+    s_low.enemies[0].kind = AI_ENEMY_GOOMBA;
+    s_low.enemies[0].hp = 1;
+    s_low.enemies[0].from_player = 127;
+    s_low.enemies[0].x = 212.0f;
+    s_low.enemies[0].y = 184.0f;
+    s_low.enemies[0].vx = -0.5f;
+    s_high = s_low;
+
+    // Verify planner actively selects a Jump action to stomp-bounce across the wide pit
+    AiObs obs;
+    ai_sim_observe(&s_high, AI_MAX_OBS_THREATS, 20, 0, AI_TARGET_RANDOM, &obs, NULL);
+    uint8_t best_act = ai_oracle_best_action(&obs, NULL);
+    uint8_t best_btns = ai_action_to_buttons(best_act, 0, 0);
+    CHECK((best_btns & AI_BTN_JUMP) != 0);
+
+    float min_y_low = 192.0f, min_y_high = 192.0f;
+    for (int f = 0; f < 40; f++) {
+        if (!s_low.dead) {
+            ai_sim_step(&s_low, AI_BTN_RIGHT | AI_BTN_RUN, NULL);
+            if (s_low.y < min_y_low) min_y_low = s_low.y;
+        }
+        if (!s_high.dead) {
+            uint8_t b = AI_BTN_RIGHT | AI_BTN_RUN | (f < 16 ? AI_BTN_JUMP : 0);
+            ai_sim_step(&s_high, b, NULL);
+            if (s_high.y < min_y_high) min_y_high = s_high.y;
+        }
+    }
+
+    float bounce_low = 184.0f - min_y_low;
+    float bounce_high = 184.0f - min_y_high;
+    CHECK(bounce_high > bounce_low * 2.2f);
+    CHECK(s_low.dead);       // low stomp bounce falls into the 5-tile pit
+    CHECK(!s_high.dead);     // high stomp-jump clears the 5-tile pit cleanly!
+    CHECK(s_high.x > 304.0f);
+    printf("PASS  stomp-jump bounce: low %.1f px (pit KO) vs Jump-held %.1f px (cleared 5-tile pit, action %u)\n",
+           bounce_low, bounce_high, best_act);
+}
+
+// 7. Verify AI sprints + high-jumps over a hole blocked by a tall far-side pipe, and detects holes under floating ?-blocks.
+static void test_hole_with_blocking_pipe_and_floating_blocks(void) {
+    uint8_t clist[35] = {0};
+
+    // Scenario A: 3-tile (48 px) hole (cols 14..16, x=224..272) immediately blocked by a 3-tile (48 px) pipe (cols 17..18)
+    AiSim s_walk, s_ai;
+    ai_sim_init(&s_walk, clist, AI_POWER_SMALL, 0x7777ull);
+    for (int c = 0; c < AI_SIM_MAP_COLS; c++) {
+        s_walk.ground_y[c] = (c >= 14 && c <= 16) ? 320.0f : 192.0f;
+        s_walk.obstacle_h[c] = (c == 17 || c == 18) ? 48.0f : 0.0f;
+        s_walk.bot_y[c] = (c >= 14 && c <= 16) ? 320.0f : 240.0f;
+    }
+    s_walk.spawned_col = 200;
+    memset(s_walk.enemies, 0, sizeof s_walk.enemies);
+    s_walk.x = 144.0f, s_walk.y = 192.0f, s_walk.vx = 1.1f, s_walk.vy = 0.0f, s_walk.on_ground = true;
+    s_ai = s_walk;
+
+    // Verify observation explicitly reports pit_far_wall_h == 48.0 px when approaching the hole+pipe combo
+    {
+        AiSim probe = s_ai;
+        probe.x = 204.0f;
+        AiObs obs;
+        ai_sim_observe(&probe, AI_MAX_OBS_THREATS, 20, 0, AI_TARGET_RANDOM, &obs, NULL);
+        CHECK(obs.next_pit_dx > 0.0f && obs.next_pit_dx < 32.0f);
+        CHECK(obs.pit_far_wall_h >= 47.5f);
+    }
+
+    // Walking jump without sprint momentum slams into the 48 px far-side pipe and falls into the hole
+    bool jumped_walk = false;
+    int walk_hold = 0;
+    for (int f = 0; f < 90 && !s_walk.dead; f++) {
+        uint8_t b = AI_BTN_RIGHT;
+        if (!jumped_walk && s_walk.x >= 210.0f) {
+            jumped_walk = true;
+            walk_hold = 13;
+        }
+        if (walk_hold > 0) {
+            b |= AI_BTN_JUMP;
+            walk_hold--;
+        }
+        ai_sim_step(&s_walk, b, NULL);
+    }
+    CHECK(s_walk.dead);
+
+    // Regular AI persona builds sprint speed on the runway and launches a full high-jump clearing hole + blocking pipe
+    AiPersona reg;
+    ai_persona_init(&reg, 2, AI_DIFF_CHALLENGING, 0xBEEFull);
+    uint64_t drng = 0xCAFEull;
+    uint8_t act = ACT_RIGHT_WALK;
+    int age = 0;
+    float max_vx = 0.0f;
+    for (int f = 0; f < 120 && !s_ai.dead && s_ai.x < 330.0f; f++) {
+        bool rising_hj = (act == ACT_RIGHT_RUN_JUMP_HIGH || act == ACT_RIGHT_JUMP_HIGH) &&
+                         !s_ai.on_ground && s_ai.vy < -0.05f && age < 20;
+        if (!rising_hj && (age == 0 || age >= reg.decision_period || (s_ai.on_ground && s_ai.x >= 184.0f))) {
+            AiObs obs;
+            float vec[AI_OBS_DIM];
+            ai_sim_observe(&s_ai, reg.max_tracked_enemies, 20, 0, AI_TARGET_RANDOM, &obs, vec);
+            act = ai_decide(&obs, vec, &reg, &drng).action;
+            age = 0;
+        }
+        uint8_t b = ai_action_to_buttons(act, age++, s_ai.frame);
+        if (s_ai.on_ground && s_ai.prev_jump_btn && (b & AI_BTN_JUMP)) b &= (uint8_t)~AI_BTN_JUMP;
+        ai_sim_step(&s_ai, b, NULL);
+        if (s_ai.vx > max_vx) max_vx = s_ai.vx;
+    }
+    CHECK(!s_ai.dead);
+    CHECK(max_vx > 2.35f);
+    CHECK(s_ai.x >= 320.0f);
+
+    // Scenario B: 3-tile hole (cols 14..16) underneath floating ?-blocks (surf_y=112, bot_y=128, open pit below!)
+    AiSim s_blind, s_float_ai;
+    ai_sim_init(&s_blind, clist, AI_POWER_SMALL, 0x8888ull);
+    for (int c = 0; c < AI_SIM_MAP_COLS; c++) {
+        if (c >= 14 && c <= 16) {
+            s_blind.ground_y[c] = 112.0f;
+            s_blind.obstacle_h[c] = 0.0f;
+            s_blind.bot_y[c] = 128.0f;  // floating block span [112..128] with open pit underneath!
+        } else {
+            s_blind.ground_y[c] = 192.0f;
+            s_blind.obstacle_h[c] = 0.0f;
+            s_blind.bot_y[c] = 240.0f;
+        }
+    }
+    s_blind.spawned_col = 200;
+    memset(s_blind.enemies, 0, sizeof s_blind.enemies);
+    s_blind.x = 160.0f, s_blind.y = 192.0f, s_blind.vx = 2.4f, s_blind.vy = 0.0f, s_blind.on_ground = true;
+    s_float_ai = s_blind;
+
+    // Confirm AiObs detects the hole at Mario's feet even though floating ?-blocks sit overhead at y=128..144
+    {
+        AiObs fobs;
+        ai_sim_observe(&s_float_ai, AI_MAX_OBS_THREATS, 20, 0, AI_TARGET_RANDOM, &fobs, NULL);
+        CHECK(fobs.next_pit_dx < 80.0f);
+        CHECK(fobs.next_pit_width >= 47.5f);
+    }
+
+    // Running blindly without jumping falls straight under the floating ?-blocks into the pit
+    for (int f = 0; f < 60 && !s_blind.dead; f++) {
+        ai_sim_step(&s_blind, AI_BTN_RIGHT | AI_BTN_RUN, NULL);
+    }
+    CHECK(s_blind.dead);
+
+    // AI detects the open pit under the floating ?-blocks and jumps cleanly across
+    act = ACT_RIGHT_RUN, age = 0;
+    for (int f = 0; f < 130 && !s_float_ai.dead && s_float_ai.x < 310.0f; f++) {
+        bool rising_hj = (act == ACT_RIGHT_RUN_JUMP_HIGH || act == ACT_RIGHT_JUMP_HIGH) &&
+                         !s_float_ai.on_ground && s_float_ai.vy < -0.05f && age < 20;
+        if (!rising_hj && (age == 0 || age >= 2)) {
+            AiObs fobs;
+            float fvec[AI_OBS_DIM];
+            ai_sim_observe(&s_float_ai, reg.max_tracked_enemies, 20, 0, AI_TARGET_RANDOM, &fobs, fvec);
+            act = ai_decide(&fobs, fvec, &reg, &drng).action;
+            age = 0;
+        }
+        uint8_t b = ai_action_to_buttons(act, age++, s_float_ai.frame);
+        if (s_float_ai.on_ground && s_float_ai.prev_jump_btn && (b & AI_BTN_JUMP)) b &= (uint8_t)~AI_BTN_JUMP;
+        ai_sim_step(&s_float_ai, b, NULL);
+    }
+    CHECK(!s_float_ai.dead);
+    CHECK(s_float_ai.x >= 300.0f);
+
+    printf("PASS  hole + 48 px blocking pipe (sprint vx %.2f cleared to x=%.0f; walk KO) & hole under floating ?-blocks\n",
+           max_vx, s_ai.x);
+}
+
 int main(void) {
     test_course_archetypes_and_oracle();
     test_dynamic_swarm_reactivity();
     test_persona_skill_hierarchy_and_names();
     test_parallel_34_bot_battle_and_latency();
     test_trained_mlp_heldout_generalization();
+    test_stomp_jump_high_bounce();
+    test_hole_with_blocking_pipe_and_floating_blocks();
     printf("all AI bot tests passed\n");
     return 0;
 }

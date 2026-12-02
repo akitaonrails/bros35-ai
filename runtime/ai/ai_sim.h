@@ -58,13 +58,16 @@ typedef struct {
     int course_idx;
     uint8_t current_course;      // 0..31 (world * 4 + stage)
 
-    // Terrain columns (16 px each): ground_y (>240 = pit) and obstacle/pipe height above ground
+    // Terrain columns (16 px each): ground_y (>240 = pit), obstacle height, bottom solid Y, and ceiling Y
     float ground_y[AI_SIM_MAP_COLS];
     float obstacle_h[AI_SIM_MAP_COLS];
+    float bot_y[AI_SIM_MAP_COLS];
     float ceil_y[AI_SIM_MAP_COLS];
+    float ceil_thick[AI_SIM_MAP_COLS];
     bool has_piranha[AI_SIM_MAP_COLS];
     float goal_x;                // Flagpole / axe X coordinate (pixels)
     bool guest_synced;           // True when synchronized to a live CRemotePlayer in Switch guest RAM
+    bool underwater;             // True in underwater courses (2-2, 7-2, underwater sub-areas)
     uint64_t guest_grid_id;      // Last CCourseWorld grid pointer observed in guest RAM
     uint8_t spawned_col;         // Furthest column whose native enemies have been spawned
 
@@ -111,12 +114,15 @@ typedef struct {
 typedef struct AiGuestSyncState {
     bool valid;
     bool dead;
+    bool underwater;
     uint64_t grid_id;
     int map_cols;
     float goal_x;
     float ground_y[AI_SIM_MAP_COLS];
     float obstacle_h[AI_SIM_MAP_COLS];
+    float bot_y[AI_SIM_MAP_COLS];
     float ceil_y[AI_SIM_MAP_COLS];
+    float ceil_thick[AI_SIM_MAP_COLS];
     float x, y, vx, vy;
     bool on_ground;
     int powerup;

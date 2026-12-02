@@ -63,6 +63,8 @@ typedef struct {
     int ai_difficulty;
     bool bots_fast;   // test: fast knockouts
     bool bots_idle;   // test: idle bots
+    bool solo_test;   // test: run a single live AI instance (slot 0) to benchmark full course clears
+    int solo_tier;    // >= 0: override AI_TIER_* for solo_test slot 0
     bool credit_all;  // test: credit all KOs to human
     uint64_t seed;
     int course0;      // >= 0: force initial course (0..31)

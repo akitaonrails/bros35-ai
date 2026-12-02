@@ -8,7 +8,7 @@
 #include "../settings.h"
 #endif
 
-LocalMatchCfg g_mcfg = {.enemies = 100, .course0 = -1};
+LocalMatchCfg g_mcfg = {.enemies = 100, .course0 = -1, .solo_tier = -1};
 
 static pthread_once_t g_net_once = PTHREAD_ONCE_INIT;
 static void net_once(void) {
@@ -147,8 +147,10 @@ static void start_for_game(void) {
     g_mcfg.on_lobby = host_lobby_notice;
     g_mcfg.bots_fast = getenv("LARECOMP_BOTS_FAST") != NULL;
     g_mcfg.bots_idle = getenv("LARECOMP_BOTS_IDLE") != NULL;
+    g_mcfg.solo_test = getenv("LARECOMP_AI_SOLO") != NULL;
+    if (getenv("LARECOMP_AI_SOLO_TIER")) g_mcfg.solo_tier = env_int("LARECOMP_AI_SOLO_TIER", -1);
     g_mcfg.credit_all = getenv("LARECOMP_BOTS_CREDIT") != NULL;
-    g_mcfg.enemies = env_int("LARECOMP_BOTS_ENEMIES", 100);
+    g_mcfg.enemies = env_int("LARECOMP_BOTS_ENEMIES", g_mcfg.solo_test ? 0 : 100);
     const char *seed = getenv("LARECOMP_BOTS_SEED");
     if (seed && *seed) g_mcfg.seed = strtoull(seed, NULL, 0);
     if (getenv("LARECOMP_BOTS_COURSE0")) g_mcfg.course0 = env_int("LARECOMP_BOTS_COURSE0", 0) & 31;

@@ -17,6 +17,7 @@ typedef struct {
     AiQueuedEnemy pending_in[35][MAX_PENDING_ATK];
     uint8_t pending_n[35];
     uint8_t prev_target_mode[35];
+    uint64_t last_send_ms[35];
 } BotMatchCtx;
 
 static void put_name(Bw *w, const char *name) {
@@ -268,11 +269,26 @@ static void assign_bots(LocalMatch *m) {
     for (int i = 0; i < nbc && ord < 35; i++) ctx->course_order[ord++] = bot_courses[i];
     while (ord < 35) ctx->course_order[ord++] = 0;
 
+    if (g_mcfg.solo_test && ctx->nslots > 0) {
+        int want_tier = (g_mcfg.solo_tier >= AI_TIER_ROOKIE && g_mcfg.solo_tier <= AI_TIER_STRONG)
+                      ? g_mcfg.solo_tier
+                      : AI_TIER_REGULAR;
+        int tier_diff = (want_tier <= AI_TIER_CASUAL) ? AI_DIFF_CASUAL : AI_DIFF_CHALLENGING;
+        for (int try_slot = 0; try_slot < 64; try_slot++) {
+            ai_persona_init(&ctx->slots[0].persona, try_slot, tier_diff, ctx->match_seed);
+            if (ctx->slots[0].persona.tier == (uint8_t)want_tier) break;
+        }
+        if (g_mcfg.course0 >= 0) {
+            for (int i = 0; i < 35; i++) ctx->course_order[i] = (uint8_t)(g_mcfg.course0 & 31);
+        }
+    }
+
     // Initialize every bot's closed-loop 60 Hz course simulator with the exact match course playlist
     for (int s = 0; s < ctx->nslots; s++) {
         AiBotSlot *bs = &ctx->slots[s];
         int start_pow = m->p[bs->player_id].item ? AI_POWER_SUPER : AI_POWER_SMALL;
         ai_sim_init(&bs->sim, ctx->course_order, start_pow, bs->rng ^ 0x517CC1B727220A95ull);
+        if (g_mcfg.solo_test && s == 0) bs->sim.timer_s = 350.0f;
     }
 }
 
@@ -416,7 +432,7 @@ static void *bots_sim_thread(void *arg) {
             ctx->prev_target_mode[id] = (uint8_t)mode;
             say_target(m, id, mode, mask);
             // Pre-prime 1 compact 3-frame packet at GO! so bots start smoothly without deep queue lag
-            if (!g_mcfg.bots_idle) say_input(m, id, 3, init_keys);
+            if (!g_mcfg.bots_idle && (!g_mcfg.solo_test || s == 0)) say_input(m, id, 3, init_keys);
         }
     }
     pthread_mutex_unlock(&m->lk);
@@ -476,7 +492,9 @@ static void *bots_sim_thread(void *arg) {
             }
             ctx->pending_n[id] = 0;
 
-            bool need_step = m->alive[id] && !bs->sim.dead && (!guest_synced_bot[id] || queued_pkts[id] <= 1);
+            bool need_step = m->alive[id] && !bs->sim.dead && (!g_mcfg.solo_test || s == 0) &&
+                             (!guest_synced_bot[id] ||
+                              (queued_pkts[id] <= 2 && now - ctx->last_send_ms[id] >= 36));
             bs->active = need_step;
             if (g_mcfg.bots_fast && bs->active) {
                 bs->sim.timer_s = bs->sim.timer_s > 6.0f ? 6.0f : bs->sim.timer_s;
@@ -532,9 +550,10 @@ static void *bots_sim_thread(void *arg) {
                 say_pop(m, id, ev->popped[p].from_player, ev->popped[p].kind);
             }
 
-            // Emit every stepped frame 1-for-1 (demand gating above ensures queued_pkts[id] < 2, so zero frames are dropped!)
+            // Emit every stepped frame 1-for-1 (demand gating above keeps CRemotePlayer queue at <= 3 frames!)
             if (bs->frame_buttons_count > 0) {
                 emit_bot_inputs(m, id, bs->frame_buttons, bs->frame_buttons_count);
+                ctx->last_send_ms[id] = now;
             }
 
             // Route defeated enemies to targeted opponents (both AI bots and the local human player)
@@ -563,7 +582,11 @@ static void *bots_sim_thread(void *arg) {
                 }
             }
 
-            if (ev->died) {
+            bool real_death = ev->died && (!guest_synced_bot[id] || bs->sim.timer_s <= 0.0f);
+            if (guest_synced_bot[id] && ev->died && !real_death) {
+                bs->sim.dead = false;
+            }
+            if (real_death) {
                 m->alive[id] = false;
                 m->bots_left--;
                 int killer = ev->killer_id;
